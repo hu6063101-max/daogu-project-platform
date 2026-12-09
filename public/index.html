@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#252b23">
+  <title>稻谷项目操作平台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">稻</span>
+      <div><strong>稻谷工作台</strong><span>项目操作平台</span></div>
+    </div>
+    <div class="nav-heading"><h2>我的项目</h2><button id="add-project" class="icon-button" type="button" aria-label="新增项目" title="新增项目">＋</button></div>
+    <nav id="projects" aria-label="我的项目"></nav>
+    <footer class="sidebar-footer"><span class="status-dot" aria-hidden="true"></span> 本机工作区 <span>H 盘</span></footer>
+  </aside>
+  <main>
+    <header class="topbar"><span>工作台</span><span class="separator" aria-hidden="true">/</span><strong id="breadcrumb">我的项目</strong></header>
+    <div class="workspace" id="workspace" aria-busy="true">
+      <div id="load-notice" role="status">正在读取项目…</div>
+      <section class="hero" id="overview" aria-labelledby="project-name" hidden>
+        <div class="hero-copy">
+          <h1 id="project-name"></h1>
+          <p id="project-description"></p>
+          <div class="hero-meta" id="project-summary"></div>
+        </div>
+        <div class="hero-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </section>
+      <div class="work-grid" id="work-grid" hidden>
+        <section class="panel workflow" aria-labelledby="workflow-title">
+          <div class="panel-head">
+            <h2 id="workflow-title">制作流程</h2>
+            <button class="button" type="button" id="add-step">＋ 新增流程</button>
+          </div>
+          <div id="steps" class="steps"></div>
+        </section>
+        <section class="panel detail" id="detail" aria-label="当前流程与资料"></section>
+      </div>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form">
+      <header class="dialog-head"><h2 id="editor-title"></h2><button type="button" id="close-editor" class="icon-button" aria-label="关闭">×</button></header>
+      <div id="editor-fields"></div>
+      <p id="editor-error" class="error" role="alert" hidden></p>
+      <footer class="dialog-actions"><button type="button" class="button" id="cancel-editor">取消</button><button type="submit" class="button primary" id="save-editor">保存</button></footer>
+    </form>
+  </dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+</body>
+</html>
