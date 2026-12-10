@@ -31,11 +31,12 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     }
     const defaults = await read()
     assert.deepEqual(defaults.map(p => p.name), ['下沉剧制作', '出海短剧', 'PUGC 原创'])
-    assert.deepEqual(defaults.map(p => p.steps.length), [5, 6, 1])
+    assert.deepEqual(defaults.map(p => p.steps.length), [5, 5, 1])
+    assert.equal(defaults[1].learning.resources[0].name, '海外标准链接')
     assert.equal(defaults[0].steps[1].resources.length, 0)
-    assert.equal(defaults[1].steps[4].resources.length, 0)
-    assert.equal(defaults[1].steps[3].resources[0].url, defaults[0].steps[2].resources[0].url)
-    assert.equal(defaults[1].steps[5].resources[0].url, defaults[0].steps[4].resources[0].url)
+    assert.equal(defaults[1].steps[3].resources.length, 0)
+    assert.equal(defaults[1].steps[2].resources[0].url, defaults[0].steps[2].resources[0].url)
+    assert.equal(defaults[1].steps[4].resources[0].url, defaults[0].steps[4].resources[0].url)
 
     const project = await change('/api/projects', 'POST', { name: '制作测试' }, 201)
     const steps = '/api/projects/' + project.id + '/steps'
@@ -44,6 +45,10 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     await change(statusPath, 'PATCH', { status: 'unknown' }, 400)
     await change(statusPath, 'PATCH', { status: 'in-progress' })
     await change(statusPath, 'PATCH', { status: 'complete' })
+    const durationPath = steps + '/' + step.id + '/duration'
+    await change(durationPath, 'PATCH', { duration: { amount: -1, unit: 'minutes' } }, 400)
+    await change(durationPath, 'PATCH', { duration: { amount: 1, unit: 'seconds' } }, 400)
+    await change(durationPath, 'PATCH', { duration: { amount: 1.5, unit: 'hours' } })
     const resources = steps + '/' + step.id + '/resources'
     const link = await change(resources, 'POST', { kind: 'link', name: '周表', url: 'https://example.com/form' }, 201)
     await change(resources, 'POST', { kind: 'link', name: '无效', url: 'javascript:alert(1)' }, 400)
@@ -65,6 +70,9 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     const persisted = (await read()).find(p => p.id === project.id)
     assert.deepEqual(persisted.steps.map(s => s.id), [nextStep.id, step.id])
     assert.deepEqual(persisted.stepStatuses, { [step.id]: 'complete' })
+    assert.deepEqual(persisted.stepDurations, { [step.id]: { amount: 1.5, unit: 'hours' } })
+    await change(durationPath, 'PATCH', { duration: null })
+    assert.deepEqual((await read()).find(p => p.id === project.id).stepDurations, {})
     assert.deepEqual(persisted.steps[1].resources, [link, file])
     assert.deepEqual((await read()).slice(0, 3), defaults)
     const download = await fetch(base + '/api/files/' + file.id)
@@ -85,6 +93,11 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
   const directory = await mkdtemp(join(tmpdir(), 'daogu-shows-'))
   const legacy = structuredClone(initialProjects)
   const domestic = legacy[0]
+  const overseas = legacy[1]
+  const oldLearning = overseas.learning
+  overseas.steps.unshift(oldLearning)
+  delete overseas.learning
+  oldLearning.resources.push({ id: 'extra-reference', kind: 'link', name: '既有学习资料', url: 'https://example.com/learning' })
   domestic.steps.reverse()
   domestic.steps[0].resources.push({ id: 'batch-review', kind: 'link', name: '第七批剧集审核表格', url: 'https://example.com/batch' })
   await writeFile(join(directory, 'projects.json'), JSON.stringify(legacy))
@@ -102,6 +115,14 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const before = await request('/api/projects')
     const first = before[0].shows[0]
     assert.equal(before[1].shows.length, 1)
+    assert.deepEqual(before[1].steps, overseas.steps.slice(1))
+    assert.deepEqual(before[1].learning, oldLearning)
+    await request('/api/projects/overseas/steps/standards/duration', 'PATCH', {
+      showId: before[1].shows[0].id, duration: { amount: 1, unit: 'minutes' }
+    }, 404)
+    await request('/api/projects/overseas/steps/standards/resources', 'POST', {
+      kind: 'link', name: '新增参考', url: 'https://example.com/reference'
+    }, 201)
     assert.equal(before[2].shows, undefined)
     assert.deepEqual(before[0].steps, domestic.steps)
 
@@ -110,6 +131,8 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const stepPath = '/api/projects/domestic/steps/' + domestic.steps[0].id
     await request(stepPath + '/status', 'PATCH', { status: 'complete' }, 404)
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'complete' })
+    const duration = { amount: 1, unit: 'minutes' }
+    await request(stepPath + '/duration', 'PATCH', { showId: first.id, duration })
     const resourcePath = stepPath + '/resources'
     const episode = await request(resourcePath, 'POST', {
       kind: 'link', name: '第1集', url: 'https://example.com/episode', showId: first.id
@@ -121,9 +144,12 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const projects = JSON.parse(await readFile(join(directory, 'projects.json'), 'utf8'))
     const saved = projects[0]
     assert.deepEqual(saved.shows, [{
-      id: first.id, name: '山间故事', batch: '第七批', stepStatuses: { [domestic.steps[0].id]: 'complete' }
+      id: first.id, name: '山间故事', batch: '第七批',
+      stepStatuses: { [domestic.steps[0].id]: 'complete' },
+      stepDurations: { [domestic.steps[0].id]: duration }
     }, second])
     assert.equal(second.stepStatuses, undefined)
+    assert.equal(second.stepDurations, undefined)
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'not-started' })
     assert.deepEqual((await request('/api/projects'))[0].shows[0].stepStatuses, {})
     assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id))

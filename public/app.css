@@ -109,6 +109,8 @@ main { min-width: 0; }
 #show-position { color: var(--muted); font-size: 13px; font-weight: 650; }
 .show-navigation button:disabled { cursor: default; }
 .work-grid { display: grid; grid-template-columns: minmax(252px, .77fr) minmax(0, 1.23fr); gap: 18px; align-items: start; margin-top: 20px; }
+.detail-stack { display: grid; gap: 14px; min-width: 0; }
+.learning { min-height: 0; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: 17px; background: var(--paper); box-shadow: 0 3px 12px #282c1d06; }
 .workflow { padding: 17px; }
 .panel-head, .resources-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -148,15 +150,36 @@ main { min-width: 0; }
   display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; min-height: 60px;
   padding: 9px 10px; border-radius: 9px; border: 0; background: transparent; color: var(--text);
 }
+.step-metrics { display: grid; flex: none; justify-items: end; gap: 2px; margin-right: 4px; padding: 4px 0; }
+.step-duration {
+  padding: 3px 5px; max-width: 84px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.step-duration.recorded { color: #36562c; font-weight: 750; background: #eaf1e4; }
+.step-duration:hover { background: #dce8d4; color: #344627; }
 .step-status {
   --signal: #be4a42; --signal-ink: #8e302b; --signal-tint: #f9eeeb;
-  position: relative; flex: none; display: flex; align-items: center; margin-right: 5px;
+  position: relative; flex: none; display: flex; align-items: center;
   border: 1px solid transparent; border-radius: 7px; background: var(--signal-tint); color: var(--signal-ink);
 }
-.step-row[data-status="in-progress"] .step-status {
+.step-row[data-status="in-progress"] .step-metrics { display: grid; flex: none; justify-items: end; gap: 2px; margin-right: 4px; padding: 4px 0; }
+.step-duration {
+  padding: 3px 5px; max-width: 84px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.step-duration.recorded { color: #36562c; font-weight: 750; background: #eaf1e4; }
+.step-duration:hover { background: #dce8d4; color: #344627; }
+.step-status {
   --signal: #d09123; --signal-ink: #77500d; --signal-tint: #fcf2de;
 }
-.step-row[data-status="complete"] .step-status {
+.step-row[data-status="complete"] .step-metrics { display: grid; flex: none; justify-items: end; gap: 2px; margin-right: 4px; padding: 4px 0; }
+.step-duration {
+  padding: 3px 5px; max-width: 84px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.step-duration.recorded { color: #36562c; font-weight: 750; background: #eaf1e4; }
+.step-duration:hover { background: #dce8d4; color: #344627; }
+.step-status {
   --signal: #42864d; --signal-ink: #2f6338; --signal-tint: #e8f4e8;
 }
 .step-status:hover { border-color: var(--signal); }
@@ -245,7 +268,8 @@ dialog::backdrop { background: #18231780; }
 #editor-fields { display: grid; gap: 12px; }
 #editor-fields p { line-height: 1.65; overflow-wrap: anywhere; }
 .field { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; }
-.field input, .field textarea {
+.duration-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); gap: 10px; }
+.field input, .field textarea, .field select {
   width: 100%; min-width: 0; padding: 9px; border-radius: 8px; border: 1px solid #cdd8c8; background: #fbfcfa; color: var(--text);
 }
 .field textarea { min-height: 76px; resize: vertical; }

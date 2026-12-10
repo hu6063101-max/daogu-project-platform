@@ -98,7 +98,13 @@ export function createPlatform(directory = join(root, 'data')) {
   for (const project of unpaged) {
     project.shows = [{ id: 'first', name: '', batch: '' }]
   }
-  if (!existing || unpaged.length) save(projects)
+  const overseas = projects.find(project => project.id === 'overseas')
+  const legacyLearning = overseas?.steps.find(step => step.id === 'standards')
+  if (legacyLearning && !overseas.learning) {
+    overseas.learning = legacyLearning
+    overseas.steps = overseas.steps.filter(step => step !== legacyLearning)
+  }
+  if (!existing || unpaged.length || legacyLearning) save(projects)
 
   return createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
@@ -121,7 +127,7 @@ export function createPlatform(directory = join(root, 'data')) {
 
       const fileMatch = /^\/api\/files\/([a-f0-9-]{36})$/.exec(path)
       if (method === 'GET' && fileMatch) {
-        const file = load().flatMap(p => p.steps).flatMap(s => s.resources).find(r => r.kind === 'file' && r.id === fileMatch[1])
+        const file = load().flatMap(p => p.learning ? [...p.steps, p.learning] : p.steps).flatMap(s => s.resources).find(r => r.kind === 'file' && r.id === fileMatch[1])
         if (!file) throw new RequestError(404, '这个文档已移除。')
         const data = createReadStream(join(uploadPath, file.id))
         data.on('error', () => {
@@ -143,11 +149,11 @@ export function createPlatform(directory = join(root, 'data')) {
 
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
       const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
-      const statusRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/status$/.exec(path)
-      if ((!route && !showRoute && !statusRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
+      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration)$/.exec(path)
+      if ((!route && !showRoute && !trackingRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
         throw new RequestError(404, '未找到该页面。')
       }
-      const projectId = route?.[1] ?? showRoute?.[1] ?? statusRoute?.[1]
+      const projectId = route?.[1] ?? showRoute?.[1] ?? trackingRoute?.[1]
       const [, , stepId, resourceId] = route ?? []
       const body = await readBody(request)
       const projects = load()
@@ -162,17 +168,28 @@ export function createPlatform(directory = join(root, 'data')) {
       }
       const project = projects.find(item => item.id === projectId)
       if (!project) throw new RequestError(404, '找不到这个项目。')
-      if (statusRoute) {
-        const id = statusRoute[2]
+      if (trackingRoute) {
+        const [, , id, kind] = trackingRoute
         if (method !== 'PATCH' || !project.steps.some(step => step.id === id)) {
           throw new RequestError(404, '找不到这个流程。')
         }
-        const { status, showId } = body
+        const { status, showId, duration } = body
+        const owner = project.shows ? project.shows.find(show => show.id === showId) : project
+        if (!owner) throw new RequestError(404, '找不到这部剧。')
+        if (kind === 'duration') {
+          if (duration !== null && (!duration || !Number.isFinite(duration.amount) || duration.amount < 0 ||
+              !['minutes', 'hours', 'days'].includes(duration.unit))) {
+            throw new RequestError(400, '请输入非负数字，并选择分钟、小时或天。')
+          }
+          owner.stepDurations ??= {}
+          if (duration === null) delete owner.stepDurations[id]
+          else owner.stepDurations[id] = { amount: duration.amount, unit: duration.unit }
+          save(projects)
+          return reply(response, 200, { duration: owner.stepDurations[id] ?? null })
+        }
         if (!['not-started', 'in-progress', 'complete'].includes(status)) {
           throw new RequestError(400, '请选择有效的流程状态。')
         }
-        const owner = project.shows ? project.shows.find(show => show.id === showId) : project
-        if (!owner) throw new RequestError(404, '找不到这部剧。')
         owner.stepStatuses ??= {}
         if (status === 'not-started') delete owner.stepStatuses[id]
         else owner.stepStatuses[id] = status
@@ -215,7 +232,8 @@ export function createPlatform(directory = join(root, 'data')) {
         save(projects)
         return reply(response, 200, stepIds)
       }
-      const step = project.steps.find(item => item.id === stepId)
+      const step = project.steps.find(item => item.id === stepId) ||
+        (project.learning?.id === stepId ? project.learning : undefined)
       if (!step) throw new RequestError(404, '找不到这个流程。')
       const { showId } = body
       if (showId != null && !project.shows?.some(show => show.id === showId)) {

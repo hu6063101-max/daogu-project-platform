@@ -2,6 +2,7 @@ const byId = id => document.getElementById(id)
 const projectsNav = byId('projects')
 const stepsList = byId('steps')
 const detail = byId('detail')
+const learning = byId('learning')
 const dialog = byId('editor')
 const form = byId('editor-form')
 const submit = byId('save-editor')
@@ -11,6 +12,7 @@ let toastTimer
 let savingStepOrder = false
 let lastShow
 const stepStatusLabels = { 'not-started': '未填写', 'in-progress': '填写中', complete: '已完成' }
+const durationUnits = { minutes: '分钟', hours: '小时', days: '天' }
 
 function el(tag, className, label) {
   const node = document.createElement(tag)
@@ -74,7 +76,8 @@ function render() {
   const description = byId('project-description')
   description.textContent = project.description
   description.hidden = !project.description
-  const resourceTotal = project.steps.reduce((count, item) => count + visibleResources(item, show).length, 0)
+  const learningCount = project.learning ? visibleResources(project.learning, show).length : 0
+  const resourceTotal = project.steps.reduce((count, item) => count + visibleResources(item, show).length, learningCount)
   byId('project-summary').replaceChildren(
     el('span', '', project.steps.length + ' 个流程'),
     el('span', '', resourceTotal + ' 项资料')
@@ -84,6 +87,8 @@ function render() {
   renderProgress(project, show)
   renderSteps(project, step, show)
   renderDetail(project, step, show)
+  learning.hidden = !project.learning
+  if (project.learning) renderDetail(project, project.learning, show, learning)
   renderShow(project, step, show)
   byId('load-notice').hidden = true
   byId('overview').hidden = false
@@ -204,7 +209,13 @@ function renderSteps(project, step, show) {
     text.append(el('strong', '', item.name), el('small', '', count ? count + ' 项资料' : '待添加资料'))
     tab.append(el('span', 'step-number', String(index + 1).padStart(2, '0')), text)
     if (active) tab.setAttribute('aria-current', 'step')
-    row.append(tab, stepStatusControl(project, show, item, row))
+    const metrics = el('div', 'step-metrics')
+    const duration = (show || project).stepDurations?.[item.id]
+    const label = duration ? duration.amount + ' ' + durationUnits[duration.unit] : '记录用时'
+    const time = button(label, 'step-duration' + (duration ? ' recorded' : ''), () => editDuration(project, item, show))
+    time.setAttribute('aria-label', '「' + item.name + '」' + (duration ? '用时 ' + label + '，点击修改' : '记录用时'))
+    metrics.append(stepStatusControl(project, show, item, row), time)
+    row.append(tab, metrics)
     if (!sortable) return row
 
     const handle = el('button', 'step-handle')
@@ -288,16 +299,16 @@ async function moveStep(project, selected, movingId, targetId, before, keyboardH
   }
 }
 
-function renderDetail(project, step, show) {
-  detail.replaceChildren()
+function renderDetail(project, step, show, panel = detail) {
+  panel.replaceChildren()
   if (!step) {
     const blank = el('div', 'empty')
     blank.append(el('h2', '', '还没有流程'), el('p', '', '添加流程后，就可以把相关表格和文档放在这里。'))
-    detail.append(blank)
+    panel.append(blank)
     return
   }
   const header = el('div', 'detail-heading')
-  header.append(el('h2', '', step.name))
+  header.append(el('h2', '', panel === learning ? '项目学习素材' : step.name))
   if (step.description) header.append(el('p', '', step.description))
 
   const tools = el('div', 'resources-heading')
@@ -308,14 +319,14 @@ function renderDetail(project, step, show) {
     button('＋ 添加链接', 'button primary', () => editResource(project, step, 'link', show))
   )
   tools.append(title, actions)
-  detail.append(header, tools)
+  panel.append(header, tools)
 
   const resources = visibleResources(step, show)
   if (!resources.length) {
     const empty = el('div', 'empty resource-empty')
     empty.append(el('span', 'empty-symbol', '+'), el('strong', '', '还没有资料'),
-      el('p', '', '拿到相应表格后，把链接或文档添加到这个流程。'))
-    detail.append(empty)
+      el('p', '', panel === learning ? '把参考链接或学习文档添加到这里。' : '拿到相应表格后，把链接或文档添加到这个流程。'))
+    panel.append(empty)
     return
   }
 
@@ -349,7 +360,7 @@ function renderDetail(project, step, show) {
     row.append(actual, controls)
     return row
   }))
-  detail.append(list)
+  panel.append(list)
 }
 
 function notify(message) {
@@ -381,6 +392,39 @@ function openEditor(title, fields, action, label = '保存', destructive = false
   dialog.showModal()
   byId('editor-fields').querySelector('input, textarea')?.focus()
   if (destructive) byId('cancel-editor').focus()
+}
+
+function editDuration(project, step, show) {
+  const owner = show || project
+  const existing = owner.stepDurations?.[step.id]
+  const amountField = field('数值', 'amount', { type: 'number', required: false })
+  const amount = amountField.querySelector('input')
+  amount.min = '0'
+  amount.step = 'any'
+  amount.value = existing?.amount ?? ''
+  const unitField = el('label', 'field')
+  const unit = el('select')
+  unit.name = 'unit'
+  for (const [value, label] of Object.entries(durationUnits)) {
+    const option = el('option', '', label)
+    option.value = value
+    unit.append(option)
+  }
+  unit.value = existing?.unit || 'minutes'
+  unitField.append(el('span', '', '单位'), unit)
+  const fields = el('div', 'duration-fields')
+  fields.append(amountField, unitField)
+  openEditor('记录用时', [el('p', '', step.name), fields], async data => {
+    const raw = data.get('amount')
+    const duration = raw === '' ? null : { amount: Number(raw), unit: data.get('unit') }
+    const saved = await api('/api/projects/' + project.id + '/steps/' + step.id + '/duration',
+      'PATCH', { showId: show?.id, duration })
+    owner.stepDurations ??= {}
+    if (saved.duration) owner.stepDurations[step.id] = saved.duration
+    else delete owner.stepDurations[step.id]
+    render()
+    notify(saved.duration ? '用时已保存' : '用时已清除')
+  })
 }
 
 function editStep(project) {
@@ -464,7 +508,7 @@ function editResource(project, step, kind, show) {
   const nameField = field(isLink ? '链接名称' : '文档名称（可选）', 'name', { max: 160, required: isLink })
   const sourceField = isLink ? field('链接地址', 'url', { type: 'url', max: 4000 }) : field('选择文档', 'file', { type: 'file' })
   const fields = [nameField, sourceField]
-  if (show) fields.push(scopeField(isLink))
+  if (show) fields.push(scopeField(isLink && step !== project.learning))
   if (!isLink) fields.push(el('p', 'muted', '单个文档最多 50 MB。'))
   openEditor(isLink ? '添加链接' : '上传文档', fields, async data => {
     const body = { kind, name: String(data.get('name')).trim() }

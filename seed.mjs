@@ -23,9 +23,9 @@ export const initialProjects = [
     id: 'overseas',
     name: '出海短剧',
     description: '先查阅海外标准，再按出海项目的剧本库和批次表推进制作。',
+    learning: step('standards', '项目学习素材', '海外制作标准和参考学习文档。',
+      link('feishu', '海外标准链接', 'https://daoguyujia.feishu.cn/wiki/WDcLwU2lRi4BMSkxn66cEQsUnRd')),
     steps: [
-      step('standards', '查阅海外标准', '制作前查阅海外短剧的参考学习文档。',
-        link('feishu', '海外标准链接', 'https://daoguyujia.feishu.cn/wiki/WDcLwU2lRi4BMSkxn66cEQsUnRd')),
       step('script', '选剧本', '在海外剧本库选择出海短剧剧本。',
         link('global-scripts', '海外剧本', 'https://docs.qq.com/smartsheet/DRUxaS1FneE9BVXVH?tab=t00i2h')),
       step('assets', '制作人物资产并送审', '完成人物资产图，填写本批次发放的资产审核表。'),
