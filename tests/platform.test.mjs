@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createPlatform } from '../server.mjs'
+import { initialProjects } from '../seed.mjs'
 
 test('预设流程与项目资料在重启后保留，支持移除链接和文档', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'daogu-platform-'))
@@ -39,6 +40,10 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     const project = await change('/api/projects', 'POST', { name: '制作测试' }, 201)
     const steps = '/api/projects/' + project.id + '/steps'
     const step = await change(steps, 'POST', { name: '分镜确认', description: '看本周的表格' }, 201)
+    const statusPath = steps + '/' + step.id + '/status'
+    await change(statusPath, 'PATCH', { status: 'unknown' }, 400)
+    await change(statusPath, 'PATCH', { status: 'in-progress' })
+    await change(statusPath, 'PATCH', { status: 'complete' })
     const resources = steps + '/' + step.id + '/resources'
     const link = await change(resources, 'POST', { kind: 'link', name: '周表', url: 'https://example.com/form' }, 201)
     await change(resources, 'POST', { kind: 'link', name: '无效', url: 'javascript:alert(1)' }, 400)
@@ -47,10 +52,21 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
       kind: 'file', name: '本周资料', filename: '资料.txt', data: data.toString('base64')
     }, 201)
 
+    const nextStep = await change(steps, 'POST', { name: '成片审核' }, 201)
+    await change(steps, 'PATCH', { stepIds: [nextStep.id, nextStep.id] }, 400)
+    await change(steps, 'PATCH', { stepIds: [nextStep.id, 'unrelated-step'] }, 400)
+    await change(steps, 'PATCH', { stepIds: [nextStep.id] }, 400)
+    assert.deepEqual((await read()).find(p => p.id === project.id).steps.map(s => s.id), [step.id, nextStep.id])
+    const order = await change(steps, 'PATCH', { stepIds: [nextStep.id, step.id] })
+    assert.deepEqual(order, [nextStep.id, step.id])
+
     await close()
     base = await start()
     const persisted = (await read()).find(p => p.id === project.id)
-    assert.deepEqual(persisted.steps[0].resources, [link, file])
+    assert.deepEqual(persisted.steps.map(s => s.id), [nextStep.id, step.id])
+    assert.deepEqual(persisted.stepStatuses, { [step.id]: 'complete' })
+    assert.deepEqual(persisted.steps[1].resources, [link, file])
+    assert.deepEqual((await read()).slice(0, 3), defaults)
     const download = await fetch(base + '/api/files/' + file.id)
     assert.equal(download.status, 200)
     assert.match(download.headers.get('content-disposition'), /attachment/)
@@ -58,9 +74,67 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     await change(resources + '/' + link.id, 'DELETE', {})
     await change(resources + '/' + file.id, 'DELETE', {})
     assert.equal((await fetch(base + '/api/files/' + file.id)).status, 404)
-    assert.deepEqual((await read()).find(p => p.id === project.id).steps[0].resources, [])
+    assert.deepEqual((await read()).find(p => p.id === project.id).steps[1].resources, [])
   } finally {
     if (server) await close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('剧目页共用原流程和通用资料，各自保存剧名、批次及专用链接', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'daogu-shows-'))
+  const legacy = structuredClone(initialProjects)
+  const domestic = legacy[0]
+  domestic.steps.reverse()
+  domestic.steps[0].resources.push({ id: 'batch-review', kind: 'link', name: '第七批剧集审核表格', url: 'https://example.com/batch' })
+  await writeFile(join(directory, 'projects.json'), JSON.stringify(legacy))
+  const server = createPlatform(directory)
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  async function request(path, method = 'GET', body, status = 200) {
+    const response = await fetch(base + path, method === 'GET' ? {} : {
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })
+    assert.equal(response.status, status, await response.clone().text())
+    return response.json()
+  }
+  try {
+    const before = await request('/api/projects')
+    const first = before[0].shows[0]
+    assert.equal(before[1].shows.length, 1)
+    assert.equal(before[2].shows, undefined)
+    assert.deepEqual(before[0].steps, domestic.steps)
+
+    const showPath = '/api/projects/domestic/shows'
+    await request(showPath + '/' + first.id, 'PATCH', { name: '山间故事', batch: '第七批' })
+    const stepPath = '/api/projects/domestic/steps/' + domestic.steps[0].id
+    await request(stepPath + '/status', 'PATCH', { status: 'complete' }, 404)
+    await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'complete' })
+    const resourcePath = stepPath + '/resources'
+    const episode = await request(resourcePath, 'POST', {
+      kind: 'link', name: '第1集', url: 'https://example.com/episode', showId: first.id
+    }, 201)
+    await request(resourcePath, 'POST', {
+      kind: 'link', name: '无效归属', url: 'https://example.com/invalid', showId: 'missing'
+    }, 404)
+    const second = await request(showPath, 'POST', { name: '第二部剧', batch: '' }, 201)
+    const projects = JSON.parse(await readFile(join(directory, 'projects.json'), 'utf8'))
+    const saved = projects[0]
+    assert.deepEqual(saved.shows, [{
+      id: first.id, name: '山间故事', batch: '第七批', stepStatuses: { [domestic.steps[0].id]: 'complete' }
+    }, second])
+    assert.equal(second.stepStatuses, undefined)
+    await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'not-started' })
+    assert.deepEqual((await request('/api/projects'))[0].shows[0].stepStatuses, {})
+    assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id))
+    assert.deepEqual(saved.steps[0].resources.filter(r => !r.showId || r.showId === second.id), domestic.steps[0].resources)
+    assert.deepEqual(saved.steps[0].resources.find(r => r.showId === first.id), episode)
+    const shared = await request(resourcePath + '/' + episode.id, 'PATCH', { showId: null })
+    assert.equal(shared.showId, undefined)
+    const scoped = await request(resourcePath + '/' + episode.id, 'PATCH', { showId: second.id })
+    assert.equal(scoped.showId, second.id)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
     await rm(directory, { recursive: true, force: true })
   }
 })

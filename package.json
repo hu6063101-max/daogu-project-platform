@@ -1,0 +1,43 @@
+{
+  "name": "daogu-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "稻谷项目操作平台",
+  "main": "desktop/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "build:win": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.daogu.workspace",
+    "productName": "稻谷项目操作平台",
+    "directories": { "output": "dist" },
+    "files": [
+      "desktop/main.mjs",
+      "desktop/daogu-rice.ico",
+      "public/**/*",
+      "seed.mjs",
+      "server.mjs",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "desktop/daogu-rice.ico",
+      "executableName": "DaoguWorkspace",
+      "artifactName": "DaoguWorkspace-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "installerIcon": "desktop/daogu-rice.ico",
+      "uninstallerIcon": "desktop/daogu-rice.ico",
+      "shortcutName": "稻谷项目操作平台"
+    }
+  }
+}

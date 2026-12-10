@@ -87,12 +87,18 @@ export function createPlatform(directory = join(root, 'data')) {
     return JSON.parse(readFileSync(statePath, 'utf8'))
   }
 
+  let existing
   try {
-    load()
+    existing = load()
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
-    save(initialProjects)
   }
+  const projects = existing ?? structuredClone(initialProjects)
+  const unpaged = projects.filter(project => ['domestic', 'overseas'].includes(project.id) && !project.shows)
+  for (const project of unpaged) {
+    project.shows = [{ id: 'first', name: '', batch: '' }]
+  }
+  if (!existing || unpaged.length) save(projects)
 
   return createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
@@ -136,8 +142,13 @@ export function createPlatform(directory = join(root, 'data')) {
       }
 
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
-      if (!route || !['POST', 'DELETE'].includes(method)) throw new RequestError(404, '未找到该页面。')
-      const [, projectId, stepId, resourceId] = route
+      const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
+      const statusRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/status$/.exec(path)
+      if ((!route && !showRoute && !statusRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
+        throw new RequestError(404, '未找到该页面。')
+      }
+      const projectId = route?.[1] ?? showRoute?.[1] ?? statusRoute?.[1]
+      const [, , stepId, resourceId] = route ?? []
       const body = await readBody(request)
       const projects = load()
       if (method === 'POST' && !projectId) {
@@ -151,6 +162,39 @@ export function createPlatform(directory = join(root, 'data')) {
       }
       const project = projects.find(item => item.id === projectId)
       if (!project) throw new RequestError(404, '找不到这个项目。')
+      if (statusRoute) {
+        const id = statusRoute[2]
+        if (method !== 'PATCH' || !project.steps.some(step => step.id === id)) {
+          throw new RequestError(404, '找不到这个流程。')
+        }
+        const { status, showId } = body
+        if (!['not-started', 'in-progress', 'complete'].includes(status)) {
+          throw new RequestError(400, '请选择有效的流程状态。')
+        }
+        const owner = project.shows ? project.shows.find(show => show.id === showId) : project
+        if (!owner) throw new RequestError(404, '找不到这部剧。')
+        owner.stepStatuses ??= {}
+        if (status === 'not-started') delete owner.stepStatuses[id]
+        else owner.stepStatuses[id] = status
+        save(projects)
+        return reply(response, 200, { status })
+      }
+      if (showRoute) {
+        const showId = showRoute[2]
+        const creating = method === 'POST' && !showId
+        const editing = method === 'PATCH' && showId
+        if (!project.shows || (!creating && !editing)) throw new RequestError(404, '未找到该剧目操作。')
+        const details = {
+          name: field(body.name, '剧名', 120),
+          batch: field(body.batch, '批次', 60, false)
+        }
+        const show = creating ? { id: randomUUID() } : project.shows.find(item => item.id === showId)
+        if (!show) throw new RequestError(404, '找不到这部剧。')
+        Object.assign(show, details)
+        if (creating) project.shows.push(show)
+        save(projects)
+        return reply(response, creating ? 201 : 200, show)
+      }
       if (method === 'POST' && !stepId) {
         const step = {
           id: randomUUID(), name: field(body.name, '流程名称', 60),
@@ -160,8 +204,31 @@ export function createPlatform(directory = join(root, 'data')) {
         save(projects)
         return reply(response, 201, step)
       }
+      if (method === 'PATCH' && !stepId) {
+        const { stepIds } = body
+        const stepsById = new Map(project.steps.map(step => [step.id, step]))
+        if (!Array.isArray(stepIds) || stepIds.length !== stepsById.size ||
+            new Set(stepIds).size !== stepsById.size || !stepIds.every(id => stepsById.has(id))) {
+          throw new RequestError(400, '流程列表或顺序无效。请刷新页面后重试。')
+        }
+        project.steps = stepIds.map(id => stepsById.get(id))
+        save(projects)
+        return reply(response, 200, stepIds)
+      }
       const step = project.steps.find(item => item.id === stepId)
       if (!step) throw new RequestError(404, '找不到这个流程。')
+      const { showId } = body
+      if (showId != null && !project.shows?.some(show => show.id === showId)) {
+        throw new RequestError(404, '找不到这部剧。')
+      }
+      if (method === 'PATCH' && resourceId && project.shows && showId !== undefined) {
+        const resource = step.resources.find(item => item.id === resourceId)
+        if (!resource) throw new RequestError(404, '这个资料已移除。')
+        if (showId === null) delete resource.showId
+        else resource.showId = showId
+        save(projects)
+        return reply(response, 200, resource)
+      }
       if (method === 'DELETE' && resourceId) {
         const index = step.resources.findIndex(item => item.id === resourceId)
         if (index === -1) throw new RequestError(404, '这个资料已移除。')
@@ -175,6 +242,7 @@ export function createPlatform(directory = join(root, 'data')) {
       if (method !== 'POST' || resourceId) throw new RequestError(404, '未找到该操作。')
 
       const resource = { id: randomUUID(), kind: body.kind, name: field(body.name, '资料名称', 160) }
+      if (showId != null) resource.showId = showId
       if (body.kind === 'link') {
         resource.url = webUrl(body.url)
         step.resources.push(resource)
