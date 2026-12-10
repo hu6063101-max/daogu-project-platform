@@ -129,6 +129,19 @@ main { min-width: 0; }
 #show-position { color: var(--muted); font-size: 13px; font-weight: 650; }
 .show-navigation button:disabled { cursor: default; }
 .work-grid { display: grid; grid-template-columns: minmax(295px, 1.85fr) minmax(230px, 1fr); gap: 18px; align-items: start; margin-top: 20px; }
+.work-grid.materials-collapsed { grid-template-columns: minmax(0, 1fr) 36px; gap: 10px; }
+.materials-column { position: relative; min-width: 0; }
+.materials-toggle {
+  position: absolute; top: 12px; right: 12px; z-index: 1;
+  border: 1px solid #dce5d6; color: #3d5331; background: #eef3e9;
+}
+.materials-toggle:hover { background: #dce8d4; }
+.materials-toggle span {
+  width: 15px; height: 15px;
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.4px) 0 0 / 5px 5px;
+}
+.materials-collapsed .materials-toggle { top: 0; right: 0; }
+.materials-column .detail-heading { padding-right: 39px; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: 17px; background: var(--paper); box-shadow: 0 3px 12px #282c1d06; }
 .workflow { padding: 17px; container-type: inline-size; }
 .panel-head, .resources-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }

@@ -57,7 +57,11 @@
           <p id="step-order-help" class="step-order-help" hidden>拖动右侧手柄调整顺序</p>
           <div id="steps" class="steps"></div>
         </section>
-        <section class="panel detail" id="detail" aria-label="项目资料"></section>
+        <div class="materials-column">
+          <button class="icon-button materials-toggle" id="toggle-materials" type="button" aria-controls="detail"
+            aria-expanded="true" aria-label="收起项目资料" title="收起项目资料"><span aria-hidden="true"></span></button>
+          <section class="panel detail" id="detail" aria-label="项目资料"></section>
+        </div>
       </div>
       <nav class="panel show-pager" id="show-pager" aria-label="剧目分页" hidden>
         <div class="show-navigation">

@@ -112,6 +112,10 @@ export function createPlatform(directory = join(root, 'data')) {
       classificationChanged = true
     }
     for (const step of project.steps) {
+      if (Object.hasOwn(step, 'showId')) {
+        delete step.showId
+        classificationChanged = true
+      }
       for (const resource of step.resources) {
         if (resource.kind === 'link' && resource.channel === undefined &&
             (workflowEntryIds.has(resource.id) || resource.name.includes('第七批剧集审核表格'))) {
@@ -166,7 +170,7 @@ export function createPlatform(directory = join(root, 'data')) {
 
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
       const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
-      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration|scope)$/.exec(path)
+      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration)$/.exec(path)
       if ((!route && !showRoute && !trackingRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
         throw new RequestError(404, '未找到该页面。')
       }
@@ -193,15 +197,6 @@ export function createPlatform(directory = join(root, 'data')) {
           throw new RequestError(404, '找不到这个流程。')
         }
         const { status, showId, duration } = body
-        if (kind === 'scope') {
-          if (!project.shows || (showId !== null && !project.shows.some(show => show.id === showId))) {
-            throw new RequestError(404, '找不到这部剧。')
-          }
-          if (showId === null) delete step.showId
-          else step.showId = showId
-          save(projects)
-          return reply(response, 200, step)
-        }
         const owner = project.shows ? project.shows.find(show => show.id === showId) : project
         if (!owner) throw new RequestError(404, '找不到这部剧。')
         if (kind === 'duration') {
@@ -241,14 +236,10 @@ export function createPlatform(directory = join(root, 'data')) {
         return reply(response, creating ? 201 : 200, show)
       }
       if (method === 'POST' && !stepId) {
-        if (body.showId != null && !project.shows?.some(show => show.id === body.showId)) {
-          throw new RequestError(404, '找不到这部剧。')
-        }
         const step = {
           id: randomUUID(), name: field(body.name, '流程名称', 60),
           description: field(body.description, '流程说明', 500, false), resources: []
         }
-        if (body.showId != null) step.showId = body.showId
         project.steps.push(step)
         save(projects)
         return reply(response, 201, step)

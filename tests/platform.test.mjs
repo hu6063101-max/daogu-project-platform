@@ -102,6 +102,7 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
   delete overseas.learning
   oldLearning.resources.push({ id: 'extra-reference', kind: 'link', name: '既有学习资料', url: 'https://example.com/learning' })
   domestic.steps.reverse()
+  domestic.steps[0].showId = 'first'
   domestic.steps[0].resources.push({ id: 'batch-review', kind: 'link', name: '第七批剧集审核表格', url: 'https://example.com/batch' })
   await writeFile(join(directory, 'projects.json'), JSON.stringify(legacy))
   const server = createPlatform(directory)
@@ -135,8 +136,8 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const stepPath = '/api/projects/domestic/steps/' + domestic.steps[0].id
     await request(stepPath + '/status', 'PATCH', { status: 'complete' }, 404)
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'complete' })
-    await request(stepPath + '/scope', 'PATCH', { showId: first.id })
-    await request(stepPath + '/scope', 'PATCH', { showId: 'missing' }, 404)
+    assert.equal(before[0].steps[0].showId, undefined)
+    await request(stepPath + '/scope', 'PATCH', { showId: first.id }, 404)
     const duration = { amount: 1, unit: 'minutes' }
     await request(stepPath + '/duration', 'PATCH', { showId: first.id, duration })
     const resourcePath = stepPath + '/resources'
@@ -159,8 +160,10 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'not-started' })
     assert.deepEqual((await request('/api/projects'))[0].shows[0].stepStatuses, {})
     assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id))
-    assert.equal(saved.steps[0].showId, first.id)
+    assert.equal(saved.steps[0].showId, undefined)
     assert.equal(episode.channel, true)
+    assert.equal(episode.showId, first.id)
+    assert.equal(saved.steps[0].resources.find(r => r.id === 'batch-review').showId, undefined)
     assert.deepEqual(saved.steps[0].resources.filter(r => !r.showId || r.showId === second.id).map(r => r.id), domestic.steps[0].resources.map(r => r.id))
     assert.deepEqual(saved.steps[0].resources.find(r => r.showId === first.id), episode)
     const shared = await request(resourcePath + '/' + episode.id, 'PATCH', { showId: null })
