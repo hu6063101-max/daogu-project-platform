@@ -11,7 +11,7 @@ let applyEditor
 let toastTimer
 let savingStepOrder = false
 let lastShow
-const stepStatusLabels = { 'not-started': '未填写', 'in-progress': '填写中', complete: '已完成' }
+const stepStatusLabels = { 'not-started': '未完成', 'in-progress': '填写中', complete: '已完成' }
 const durationUnits = { minutes: '分钟', hours: '小时', days: '天' }
 
 function el(tag, className, label) {
@@ -68,6 +68,8 @@ function render() {
     const active = item.id === project.id
     const tab = button('', 'project-tab' + (active ? ' selected' : ''), () => select(item))
     tab.append(el('span', 'project-glyph', item.id === 'pugc' ? 'P' : item.name[0]), el('span', 'project-label', item.name))
+    tab.title = item.name
+    tab.setAttribute('aria-label', item.name)
     if (active) tab.setAttribute('aria-current', 'true')
     return tab
   }))
@@ -140,9 +142,10 @@ function renderProgress(project, show) {
   track.setAttribute('aria-valuemax', count)
   track.setAttribute('aria-valuenow', completed)
   track.replaceChildren(...project.steps.map(step => {
-    const done = statuses[step.id] === 'complete'
-    const cell = el('span', 'progress-cell' + (done ? ' complete' : ''))
-    cell.title = step.name + ' · ' + stepStatusLabels[statuses[step.id] || 'not-started']
+    const status = statuses[step.id] || 'not-started'
+    const cell = el('span', 'progress-cell')
+    cell.dataset.status = status
+    cell.title = step.name + ' · ' + stepStatusLabels[status]
     return cell
   }))
 }
@@ -308,7 +311,8 @@ function renderDetail(project, step, show, panel = detail) {
     return
   }
   const header = el('div', 'detail-heading')
-  header.append(el('h2', '', panel === learning ? '项目学习素材' : step.name))
+  const heading = panel === learning ? '项目学习素材' : project.id === 'domestic' ? '项目资料' : step.name
+  header.append(el('h2', '', heading))
   if (step.description) header.append(el('p', '', step.description))
 
   const tools = el('div', 'resources-heading')
@@ -447,7 +451,7 @@ function editShow(project, show) {
     batch.querySelector('input').value = show.batch
   }
   const fields = [name, batch]
-  if (!show) fields.push(el('p', 'muted', '新页沿用项目流程和通用资料。填写状态从未填写开始，仅本剧的资料留在原页。'))
+  if (!show) fields.push(el('p', 'muted', '新页沿用项目流程和通用资料。填写状态从未完成开始，仅本剧的资料留在原页。'))
   openEditor(show ? '编辑剧目信息' : '新增剧目页', fields, async data => {
     const path = '/api/projects/' + project.id + '/shows'
     const saved = await api(show ? path + '/' + show.id : path, show ? 'PATCH' : 'POST', Object.fromEntries(data))
@@ -573,6 +577,23 @@ form.addEventListener('submit', async event => {
     dismiss.forEach(node => { node.disabled = false })
   }
 })
+
+const sidebarToggle = byId('toggle-sidebar')
+function setSidebarCollapsed(collapsed) {
+  document.body.classList.toggle('sidebar-collapsed', collapsed)
+  sidebarToggle.setAttribute('aria-expanded', String(!collapsed))
+  const label = collapsed ? '展开项目栏' : '收起项目栏'
+  sidebarToggle.setAttribute('aria-label', label)
+  sidebarToggle.title = label
+}
+try {
+  setSidebarCollapsed(localStorage.getItem('daogu.sidebarCollapsed') === 'true')
+} catch {}
+sidebarToggle.onclick = () => {
+  const collapsed = !document.body.classList.contains('sidebar-collapsed')
+  setSidebarCollapsed(collapsed)
+  try { localStorage.setItem('daogu.sidebarCollapsed', String(collapsed)) } catch {}
+}
 
 window.addEventListener('popstate', render)
 byId('add-project').disabled = true

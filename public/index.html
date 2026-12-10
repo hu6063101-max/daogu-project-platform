@@ -10,9 +10,13 @@
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">稻</span>
-      <div><strong>稻谷工作台</strong><span>项目操作平台</span></div>
+    <div class="sidebar-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">稻</span>
+        <div><strong>稻谷工作台</strong><span>项目操作平台</span></div>
+      </div>
+      <button id="toggle-sidebar" class="icon-button sidebar-toggle" type="button" aria-controls="projects"
+        aria-expanded="true" aria-label="收起项目栏" title="收起项目栏"><span aria-hidden="true"></span></button>
     </div>
     <div class="nav-heading"><h2>我的项目</h2><button id="add-project" class="icon-button" type="button" aria-label="新增项目" title="新增项目">＋</button></div>
     <nav id="projects" aria-label="我的项目"></nav>
