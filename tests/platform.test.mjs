@@ -33,6 +33,9 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     assert.deepEqual(defaults.map(p => p.name), ['下沉剧制作', '出海短剧', 'PUGC 原创'])
     assert.deepEqual(defaults.map(p => p.steps.length), [5, 5, 1])
     assert.equal(defaults[1].learning.resources[0].name, '海外标准链接')
+    assert.equal(defaults[1].learning.resources[0].channel, undefined)
+    assert.equal(defaults[0].steps[2].resources[0].channel, true)
+    assert.equal(defaults[2].steps[0].resources[0].channel, true)
     assert.equal(defaults[0].steps[1].resources.length, 0)
     assert.equal(defaults[1].steps[3].resources.length, 0)
     assert.equal(defaults[1].steps[2].resources[0].url, defaults[0].steps[2].resources[0].url)
@@ -115,7 +118,7 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const before = await request('/api/projects')
     const first = before[0].shows[0]
     assert.equal(before[1].shows.length, 1)
-    assert.deepEqual(before[1].steps, overseas.steps.slice(1))
+    assert.deepEqual(before[1].steps.map(step => step.id), overseas.steps.slice(1).map(step => step.id))
     assert.deepEqual(before[1].learning, oldLearning)
     await request('/api/projects/overseas/steps/standards/duration', 'PATCH', {
       showId: before[1].shows[0].id, duration: { amount: 1, unit: 'minutes' }
@@ -124,18 +127,21 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
       kind: 'link', name: '新增参考', url: 'https://example.com/reference'
     }, 201)
     assert.equal(before[2].shows, undefined)
-    assert.deepEqual(before[0].steps, domestic.steps)
+    assert.deepEqual(before[0].steps.map(step => step.id), domestic.steps.map(step => step.id))
+    assert.equal(before[0].steps[0].resources.find(r => r.id === 'batch-review').channel, true)
 
     const showPath = '/api/projects/domestic/shows'
     await request(showPath + '/' + first.id, 'PATCH', { name: '山间故事', batch: '第七批' })
     const stepPath = '/api/projects/domestic/steps/' + domestic.steps[0].id
     await request(stepPath + '/status', 'PATCH', { status: 'complete' }, 404)
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'complete' })
+    await request(stepPath + '/scope', 'PATCH', { showId: first.id })
+    await request(stepPath + '/scope', 'PATCH', { showId: 'missing' }, 404)
     const duration = { amount: 1, unit: 'minutes' }
     await request(stepPath + '/duration', 'PATCH', { showId: first.id, duration })
     const resourcePath = stepPath + '/resources'
     const episode = await request(resourcePath, 'POST', {
-      kind: 'link', name: '第1集', url: 'https://example.com/episode', showId: first.id
+      kind: 'link', name: '第1集', url: 'https://example.com/episode', showId: first.id, channel: true
     }, 201)
     await request(resourcePath, 'POST', {
       kind: 'link', name: '无效归属', url: 'https://example.com/invalid', showId: 'missing'
@@ -153,7 +159,9 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'not-started' })
     assert.deepEqual((await request('/api/projects'))[0].shows[0].stepStatuses, {})
     assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id))
-    assert.deepEqual(saved.steps[0].resources.filter(r => !r.showId || r.showId === second.id), domestic.steps[0].resources)
+    assert.equal(saved.steps[0].showId, first.id)
+    assert.equal(episode.channel, true)
+    assert.deepEqual(saved.steps[0].resources.filter(r => !r.showId || r.showId === second.id).map(r => r.id), domestic.steps[0].resources.map(r => r.id))
     assert.deepEqual(saved.steps[0].resources.find(r => r.showId === first.id), episode)
     const shared = await request(resourcePath + '/' + episode.id, 'PATCH', { showId: null })
     assert.equal(shared.showId, undefined)

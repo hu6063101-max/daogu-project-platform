@@ -2,7 +2,6 @@ const byId = id => document.getElementById(id)
 const projectsNav = byId('projects')
 const stepsList = byId('steps')
 const detail = byId('detail')
-const learning = byId('learning')
 const dialog = byId('editor')
 const form = byId('editor-form')
 const submit = byId('save-editor')
@@ -58,12 +57,17 @@ function visibleResources(step, show) {
   return step.resources.filter(resource => !resource.showId || resource.showId === show?.id)
 }
 
+function visibleSteps(project, show) {
+  return project.steps.filter(step => !step.showId || step.showId === show?.id)
+}
+
 function render() {
   const [projectId, stepId] = location.hash.slice(1).split('/')
   const project = projects.find(item => item.id === projectId) || projects[0]
   if (!project) return
-  const step = project.steps.find(item => item.id === stepId) || project.steps[0]
   const show = showOf(project)
+  const steps = visibleSteps(project, show)
+  const step = steps.find(item => item.id === stepId) || steps[0]
   projectsNav.replaceChildren(...projects.map(item => {
     const active = item.id === project.id
     const tab = button('', 'project-tab' + (active ? ' selected' : ''), () => select(item))
@@ -78,19 +82,17 @@ function render() {
   const description = byId('project-description')
   description.textContent = project.description
   description.hidden = !project.description
-  const learningCount = project.learning ? visibleResources(project.learning, show).length : 0
-  const resourceTotal = project.steps.reduce((count, item) => count + visibleResources(item, show).length, learningCount)
+  const materials = [project.learning, ...steps].flatMap(item => visibleResources(item, show)
+    .filter(resource => !resource.channel).map(resource => ({ step: item, resource })))
   byId('project-summary').replaceChildren(
-    el('span', '', project.steps.length + ' 个流程'),
-    el('span', '', resourceTotal + ' 项资料')
+    el('span', '', steps.length + ' 个流程'),
+    el('span', '', materials.length + ' 项资料')
   )
-  byId('add-step').onclick = () => editStep(project)
+  byId('add-step').onclick = () => editStep(project, show)
 
   renderProgress(project, show)
   renderSteps(project, step, show)
-  renderDetail(project, step, show)
-  learning.hidden = !project.learning
-  if (project.learning) renderDetail(project, project.learning, show, learning)
+  renderMaterials(project, show, materials)
   renderShow(project, step, show)
   byId('load-notice').hidden = true
   byId('overview').hidden = false
@@ -132,16 +134,17 @@ function renderShow(project, step, show) {
 }
 
 function renderProgress(project, show) {
-  const count = project.steps.length
+  const steps = visibleSteps(project, show)
+  const count = steps.length
   byId('workflow-progress').hidden = !count
   if (!count) return
   const statuses = (show || project).stepStatuses || {}
-  const completed = project.steps.filter(step => statuses[step.id] === 'complete').length
+  const completed = steps.filter(step => statuses[step.id] === 'complete').length
   byId('progress-count').textContent = completed + ' / ' + count + ' 已完成'
   const track = byId('progress-track')
   track.setAttribute('aria-valuemax', count)
   track.setAttribute('aria-valuenow', completed)
-  track.replaceChildren(...project.steps.map(step => {
+  track.replaceChildren(...steps.map(step => {
     const status = statuses[step.id] || 'not-started'
     const cell = el('span', 'progress-cell')
     cell.dataset.status = status
@@ -191,7 +194,8 @@ function stepStatusControl(project, show, step, row) {
 }
 
 function renderSteps(project, step, show) {
-  const sortable = project.steps.length > 1
+  const steps = visibleSteps(project, show)
+  const sortable = steps.length > 1
   byId('step-order-help').hidden = !sortable
   let dragged
   let target
@@ -202,16 +206,18 @@ function renderSteps(project, step, show) {
     target = null
   }
 
-  const rows = project.steps.map((item, index) => {
+  const rows = steps.map((item, index) => {
     const active = item.id === step?.id
     const row = el('div', 'step-row' + (active ? ' selected' : ''))
     row.dataset.stepId = item.id
     const tab = button('', 'step-tab', () => select(project, item))
     const text = el('span', 'step-text')
-    const count = visibleResources(item, show).length
-    text.append(el('strong', '', item.name), el('small', '', count ? count + ' 项资料' : '待添加资料'))
+    const channels = visibleResources(item, show).filter(resource => resource.channel)
+    const scope = show ? (item.showId ? '仅本剧 · ' : '项目通用 · ') : ''
+    text.append(el('strong', '', item.name), el('small', '', scope + (channels.length ? channels.length + ' 个入口' : '待添加通道')))
     tab.append(el('span', 'step-number', String(index + 1).padStart(2, '0')), text)
     if (active) tab.setAttribute('aria-current', 'step')
+    tab.setAttribute('aria-expanded', String(active))
     const metrics = el('div', 'step-metrics')
     const duration = (show || project).stepDurations?.[item.id]
     const label = duration ? duration.amount + ' ' + durationUnits[duration.unit] : '记录用时'
@@ -219,7 +225,10 @@ function renderSteps(project, step, show) {
     time.setAttribute('aria-label', '「' + item.name + '」' + (duration ? '用时 ' + label + '，点击修改' : '记录用时'))
     metrics.append(stepStatusControl(project, show, item, row), time)
     row.append(tab, metrics)
-    if (!sortable) return row
+    if (!sortable) {
+      if (active) row.append(renderChannels(project, item, show, channels))
+      return row
+    }
 
     const handle = el('button', 'step-handle')
     handle.type = 'button'
@@ -245,10 +254,11 @@ function renderSteps(project, step, show) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
       event.preventDefault()
       const up = event.key === 'ArrowUp'
-      const neighbor = project.steps[index + (up ? -1 : 1)]
+      const neighbor = steps[index + (up ? -1 : 1)]
       if (neighbor) moveStep(project, step, item.id, neighbor.id, up, handle)
     }
     row.append(handle)
+    if (active) row.append(renderChannels(project, item, show, channels))
     return row
   })
 
@@ -281,8 +291,12 @@ function renderSteps(project, step, show) {
 async function moveStep(project, selected, movingId, targetId, before, keyboardHandle) {
   if (savingStepOrder) return
   const stepIds = project.steps.map(item => item.id)
-  const order = stepIds.filter(id => id !== movingId)
-  order.splice(order.indexOf(targetId) + (before ? 0 : 1), 0, movingId)
+  const visibleIds = visibleSteps(project, showOf(project)).map(step => step.id)
+  const moved = visibleIds.filter(id => id !== movingId)
+  moved.splice(moved.indexOf(targetId) + (before ? 0 : 1), 0, movingId)
+  const visible = new Set(visibleIds)
+  let index = 0
+  const order = stepIds.map(id => visible.has(id) ? moved[index++] : id)
   if (order.every((id, index) => id === stepIds[index])) return
 
   history.replaceState(null, '', projectFragment(project, selected, showOf(project)))
@@ -302,40 +316,54 @@ async function moveStep(project, selected, movingId, targetId, before, keyboardH
   }
 }
 
-function renderDetail(project, step, show, panel = detail) {
-  panel.replaceChildren()
-  if (!step) {
-    const blank = el('div', 'empty')
-    blank.append(el('h2', '', '还没有流程'), el('p', '', '添加流程后，就可以把相关表格和文档放在这里。'))
-    panel.append(blank)
-    return
-  }
-  const header = el('div', 'detail-heading')
-  const heading = panel === learning ? '项目学习素材' : project.id === 'domestic' ? '项目资料' : step.name
-  header.append(el('h2', '', heading))
-  if (step.description) header.append(el('p', '', step.description))
-
-  const tools = el('div', 'resources-heading')
-  const title = el('h3', '', '链接与文档')
+function renderChannels(project, step, show, channels) {
+  const panel = el('section', 'step-channels')
+  const header = el('div', 'channel-heading')
+  header.append(el('h3', '', '提交通道'))
   const actions = el('div', 'resource-actions')
-  actions.append(
-    button('上传文档', 'button', () => editResource(project, step, 'file', show)),
-    button('＋ 添加链接', 'button primary', () => editResource(project, step, 'link', show))
-  )
-  tools.append(title, actions)
-  panel.append(header, tools)
-
-  const resources = visibleResources(step, show)
-  if (!resources.length) {
-    const empty = el('div', 'empty resource-empty')
-    empty.append(el('span', 'empty-symbol', '+'), el('strong', '', '还没有资料'),
-      el('p', '', panel === learning ? '把参考链接或学习文档添加到这里。' : '拿到相应表格后，把链接或文档添加到这个流程。'))
-    panel.append(empty)
-    return
+  if (show) {
+    const scope = button(step.showId ? '流程 · 仅本剧' : '流程 · 项目通用',
+      'scope-chip' + (step.showId ? ' show-only' : ''), () => editStepScope(project, step, show))
+    scope.setAttribute('aria-label', '设置「' + step.name + '」流程范围')
+    actions.append(scope)
   }
+  actions.append(button('＋ 添加通道', 'button primary', () => editResource(project, step, 'link', show, true)))
+  header.append(actions)
+  panel.append(header)
+  if (step.description) panel.append(el('p', 'muted channel-description', step.description))
+  if (channels.length) panel.append(renderResourceList(project, show, channels.map(resource => ({ step, resource }))))
+  else panel.append(el('p', 'muted channel-empty', '添加本环节使用的提交表或办理入口。'))
+  return panel
+}
 
+function renderMaterials(project, show, materials) {
+  detail.replaceChildren()
+  const header = el('div', 'detail-heading')
+  header.append(el('h2', '', '项目资料'), el('p', '', '制作标准、方法、手册和学习文档。'))
+  const actions = el('div', 'resource-actions material-actions')
+  actions.append(
+    button('上传文档', 'button', () => editResource(project, project.learning, 'file', show)),
+    button('＋ 添加资料链接', 'button', () => editResource(project, project.learning, 'link', show))
+  )
+  detail.append(header, actions)
+  if (materials.length) detail.append(renderResourceList(project, show, materials))
+  else detail.append(el('p', 'muted channel-empty', '上传 Markdown、Word、PDF，或添加参考文档链接。'))
+}
+
+function editStepScope(project, step, show) {
+  openEditor('设置流程范围', [el('p', '', step.name), scopeField(Boolean(step.showId))], async data => {
+    const showId = data.get('scope') === 'show' ? show.id : null
+    const saved = await api('/api/projects/' + project.id + '/steps/' + step.id + '/scope', 'PATCH', { showId })
+    if (saved.showId) step.showId = saved.showId
+    else delete step.showId
+    render()
+    notify('流程范围已保存')
+  })
+}
+
+function renderResourceList(project, show, entries) {
   const list = el('ul', 'resource-list')
-  list.append(...resources.map(resource => {
+  list.append(...entries.map(({ step, resource }) => {
     const row = el('li', 'resource' + (show ? ' scoped-resource' : ''))
     const isLink = resource.kind === 'link'
     const actual = el('a', 'resource-link')
@@ -348,7 +376,9 @@ function renderDetail(project, step, show, panel = detail) {
     const hostname = isLink ? new URL(resource.url).hostname : ''
     const providers = { 'docs.qq.com': '腾讯文档', 'www.kdocs.cn': 'WPS 云文档', 'daoguyujia.feishu.cn': '飞书' }
     name.append(el('strong', '', resource.name), el('small', '', isLink ? (providers[hostname] || hostname) : resource.filename))
-    actual.append(el('span', 'resource-kind', isLink ? '链接' : '文档'), name, el('span', 'resource-open', isLink ? '打开' : '下载'))
+    const kind = resource.channel ? '入口' : isLink ? '链接' : '文档'
+    const openLabel = resource.channel && ['opc', 'global-scripts'].includes(resource.id) ? '打开剧本库' : isLink ? '打开' : '下载'
+    actual.append(el('span', 'resource-kind', kind), name, el('span', 'resource-open', openLabel))
     const remove = button('移除', 'button quiet', () => removeResource(project, step, resource))
     remove.setAttribute('aria-label', '移除 ' + resource.name)
     const controls = el('div', 'resource-controls')
@@ -364,7 +394,7 @@ function renderDetail(project, step, show, panel = detail) {
     row.append(actual, controls)
     return row
   }))
-  panel.append(list)
+  return list
 }
 
 function notify(message) {
@@ -431,12 +461,17 @@ function editDuration(project, step, show) {
   })
 }
 
-function editStep(project) {
-  openEditor('新增流程', [
+function editStep(project, show) {
+  const fields = [
     field('流程名称', 'name', { max: 60 }),
     field('流程说明（可选）', 'description', { type: 'textarea', max: 500, required: false })
-  ], async data => {
-    const step = await api('/api/projects/' + project.id + '/steps', 'POST', Object.fromEntries(data))
+  ]
+  if (show) fields.push(scopeField(false))
+  openEditor('新增流程', fields, async data => {
+    const step = await api('/api/projects/' + project.id + '/steps', 'POST', {
+      name: data.get('name'), description: data.get('description'),
+      showId: show && data.get('scope') === 'show' ? show.id : null
+    })
     project.steps.push(step)
     select(project, step)
     notify('流程已添加')
@@ -451,7 +486,7 @@ function editShow(project, show) {
     batch.querySelector('input').value = show.batch
   }
   const fields = [name, batch]
-  if (!show) fields.push(el('p', 'muted', '新页沿用项目流程和通用资料。填写状态从未完成开始，仅本剧的资料留在原页。'))
+  if (!show) fields.push(el('p', 'muted', '新页沿用项目通用流程、通道和资料。每部剧单独记录进度和用时。'))
   openEditor(show ? '编辑剧目信息' : '新增剧目页', fields, async data => {
     const path = '/api/projects/' + project.id + '/shows'
     const saved = await api(show ? path + '/' + show.id : path, show ? 'PATCH' : 'POST', Object.fromEntries(data))
@@ -460,7 +495,7 @@ function editShow(project, show) {
       render()
     } else {
       project.shows.push(saved)
-      select(project, project.steps[0], saved)
+      select(project, undefined, saved)
     }
     notify(show ? '剧目信息已保存' : '剧目页已添加')
   }, show ? '保存' : '创建新页')
@@ -480,7 +515,7 @@ function scopeField(local) {
     option.append(radio, el('span', '', label))
     options.append(option)
   }
-  group.append(options, el('p', 'muted', '仅本剧的资料只显示在当前页。项目通用资料会显示在本项目的每一页。'))
+  group.append(options, el('p', 'muted', '仅本剧的内容显示在当前剧目页。项目通用内容适用于本项目的每部剧。'))
   return group
 }
 
@@ -507,15 +542,16 @@ function fileData(file) {
   })
 }
 
-function editResource(project, step, kind, show) {
+function editResource(project, step, kind, show, channel = false) {
   const isLink = kind === 'link'
-  const nameField = field(isLink ? '链接名称' : '文档名称（可选）', 'name', { max: 160, required: isLink })
+  const nameField = field(channel ? '通道名称' : isLink ? '链接名称' : '文档名称（可选）', 'name', { max: 160, required: isLink })
   const sourceField = isLink ? field('链接地址', 'url', { type: 'url', max: 4000 }) : field('选择文档', 'file', { type: 'file' })
   const fields = [nameField, sourceField]
-  if (show) fields.push(scopeField(isLink && step !== project.learning))
+  if (show) fields.push(scopeField(channel))
   if (!isLink) fields.push(el('p', 'muted', '单个文档最多 50 MB。'))
-  openEditor(isLink ? '添加链接' : '上传文档', fields, async data => {
-    const body = { kind, name: String(data.get('name')).trim() }
+  const title = channel ? '添加通道' : isLink ? '添加资料链接' : '上传文档'
+  openEditor(title, fields, async data => {
+    const body = { kind, name: String(data.get('name')).trim(), channel }
     if (show && data.get('scope') === 'show') body.showId = show.id
     if (isLink) {
       body.url = data.get('url')
@@ -530,18 +566,19 @@ function editResource(project, step, kind, show) {
     const resource = await api(resourcePath(project, step), 'POST', body)
     step.resources.push(resource)
     render()
-    notify(isLink ? '链接已添加' : '文档已上传')
-  }, isLink ? '添加链接' : '上传文档')
+    notify(channel ? '通道已添加' : isLink ? '资料链接已添加' : '文档已上传')
+  }, title)
 }
 
 function removeResource(project, step, resource) {
   const fields = [el('p', '', '从「' + step.name + '」移除「' + resource.name + '」？')]
-  if (project.shows && !resource.showId) fields.push(el('p', 'muted', '该资料会从本项目的所有剧目页移除。'))
-  openEditor('移除资料', fields, async () => {
+  const label = resource.channel ? '通道' : '资料'
+  if (project.shows && !step.showId && !resource.showId) fields.push(el('p', 'muted', '此' + label + '会从本项目所有剧目页移除。'))
+  openEditor('移除' + label, fields, async () => {
     await api(resourcePath(project, step) + '/' + resource.id, 'DELETE', {})
     step.resources = step.resources.filter(item => item.id !== resource.id)
     render()
-    notify('资料已移除')
+    notify(label + '已移除')
   }, '确认移除', true)
 }
 

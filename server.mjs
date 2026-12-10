@@ -104,7 +104,24 @@ export function createPlatform(directory = join(root, 'data')) {
     overseas.learning = legacyLearning
     overseas.steps = overseas.steps.filter(step => step !== legacyLearning)
   }
-  if (!existing || unpaged.length || legacyLearning) save(projects)
+  let classificationChanged = false
+  const workflowEntryIds = new Set(['opc', 'global-scripts', 'credits', 'batch-07', 'collection', 'pugc-form'])
+  for (const project of projects) {
+    if (!project.learning) {
+      project.learning = { id: 'materials', name: '项目资料', resources: [] }
+      classificationChanged = true
+    }
+    for (const step of project.steps) {
+      for (const resource of step.resources) {
+        if (resource.kind === 'link' && resource.channel === undefined &&
+            (workflowEntryIds.has(resource.id) || resource.name.includes('第七批剧集审核表格'))) {
+          resource.channel = true
+          classificationChanged = true
+        }
+      }
+    }
+  }
+  if (!existing || unpaged.length || legacyLearning || classificationChanged) save(projects)
 
   return createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
@@ -149,7 +166,7 @@ export function createPlatform(directory = join(root, 'data')) {
 
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
       const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
-      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration)$/.exec(path)
+      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration|scope)$/.exec(path)
       if ((!route && !showRoute && !trackingRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
         throw new RequestError(404, '未找到该页面。')
       }
@@ -160,7 +177,8 @@ export function createPlatform(directory = join(root, 'data')) {
       if (method === 'POST' && !projectId) {
         const project = {
           id: randomUUID(), name: field(body.name, '项目名称', 60),
-          description: field(body.description, '项目说明', 300, false), steps: []
+          description: field(body.description, '项目说明', 300, false), steps: [],
+          learning: { id: 'materials', name: '项目资料', resources: [] }
         }
         projects.push(project)
         save(projects)
@@ -170,10 +188,20 @@ export function createPlatform(directory = join(root, 'data')) {
       if (!project) throw new RequestError(404, '找不到这个项目。')
       if (trackingRoute) {
         const [, , id, kind] = trackingRoute
-        if (method !== 'PATCH' || !project.steps.some(step => step.id === id)) {
+        const step = project.steps.find(item => item.id === id)
+        if (method !== 'PATCH' || !step) {
           throw new RequestError(404, '找不到这个流程。')
         }
         const { status, showId, duration } = body
+        if (kind === 'scope') {
+          if (!project.shows || (showId !== null && !project.shows.some(show => show.id === showId))) {
+            throw new RequestError(404, '找不到这部剧。')
+          }
+          if (showId === null) delete step.showId
+          else step.showId = showId
+          save(projects)
+          return reply(response, 200, step)
+        }
         const owner = project.shows ? project.shows.find(show => show.id === showId) : project
         if (!owner) throw new RequestError(404, '找不到这部剧。')
         if (kind === 'duration') {
@@ -213,10 +241,14 @@ export function createPlatform(directory = join(root, 'data')) {
         return reply(response, creating ? 201 : 200, show)
       }
       if (method === 'POST' && !stepId) {
+        if (body.showId != null && !project.shows?.some(show => show.id === body.showId)) {
+          throw new RequestError(404, '找不到这部剧。')
+        }
         const step = {
           id: randomUUID(), name: field(body.name, '流程名称', 60),
           description: field(body.description, '流程说明', 500, false), resources: []
         }
+        if (body.showId != null) step.showId = body.showId
         project.steps.push(step)
         save(projects)
         return reply(response, 201, step)
@@ -262,6 +294,7 @@ export function createPlatform(directory = join(root, 'data')) {
       const resource = { id: randomUUID(), kind: body.kind, name: field(body.name, '资料名称', 160) }
       if (showId != null) resource.showId = showId
       if (body.kind === 'link') {
+        if (body.channel === true && step !== project.learning) resource.channel = true
         resource.url = webUrl(body.url)
         step.resources.push(resource)
         save(projects)

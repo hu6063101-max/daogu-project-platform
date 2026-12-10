@@ -128,9 +128,7 @@ main { min-width: 0; }
 .show-navigation { display: flex; align-items: center; gap: 10px; }
 #show-position { color: var(--muted); font-size: 13px; font-weight: 650; }
 .show-navigation button:disabled { cursor: default; }
-.work-grid { display: grid; grid-template-columns: minmax(252px, .77fr) minmax(0, 1.23fr); gap: 18px; align-items: start; margin-top: 20px; }
-.detail-stack { display: grid; gap: 14px; min-width: 0; }
-.learning { min-height: 0; }
+.work-grid { display: grid; grid-template-columns: minmax(295px, 1.85fr) minmax(230px, 1fr); gap: 18px; align-items: start; margin-top: 20px; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: 17px; background: var(--paper); box-shadow: 0 3px 12px #282c1d06; }
 .workflow { padding: 17px; container-type: inline-size; }
 .panel-head, .resources-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -173,7 +171,15 @@ main { min-width: 0; }
   border: 1px solid transparent; border-radius: 10px;
 }
 .step-row:hover { background: #f6f8f2; }
-.step-row.selected { background: #edf3e5; border-color: #dae7ce; }
+.step-row.selected { flex-wrap: wrap; background: #edf3e5; border-color: #dae7ce; }
+.step-channels {
+  min-width: 0; flex: 0 0 100%; padding: 12px; border-top: 1px solid #d7e2d0;
+  background: #f9fcf6; border-radius: 0 0 9px 9px;
+}
+.channel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.channel-heading h3 { font-size: 15px; }
+.channel-description { margin-top: 7px; overflow-wrap: anywhere; }
+.step-channels .resource-list, .channel-empty { margin-top: 10px; }
 .step-tab {
   display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; min-height: 60px;
   padding: 9px 10px; border-radius: 9px; border: 0; background: transparent; color: var(--text);
@@ -233,7 +239,11 @@ main { min-width: 0; }
 .step-text strong { font-size: 14px; line-height: 1.42; }
 .step-text small, .resource-text small { font-size: 12px; color: var(--muted); }
 
-.detail { padding: 21px 22px; min-height: 267px; }
+.detail { padding: 17px; }
+.material-actions { margin: 12px 0; }
+.detail .resource { flex-wrap: wrap; padding-right: 0; }
+.detail .resource-link { flex: 1 1 100%; }
+.detail .resource-controls { margin-left: auto; padding: 0 6px 5px; }
 .detail-heading { padding-bottom: 19px; border-bottom: 1px solid #edf0e9; overflow-wrap: anywhere; }
 .detail-heading h2 { font-size: 22px; }
 .detail-heading p { margin-top: 7px; color: var(--muted); font-size: 14px; line-height: 1.7; }
