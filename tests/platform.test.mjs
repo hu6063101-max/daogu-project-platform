@@ -60,6 +60,10 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
       kind: 'file', name: '本周资料', filename: '资料.txt', data: data.toString('base64')
     }, 201)
 
+    const materialPath = '/api/projects/' + project.id + '/materials/order'
+    await change(materialPath, 'PATCH', { resourceIds: [file.id, file.id] }, 400)
+    await change(materialPath, 'PATCH', { resourceIds: [file.id] }, 400)
+    assert.deepEqual(await change(materialPath, 'PATCH', { resourceIds: [file.id, link.id] }), [file.id, link.id])
     const nextStep = await change(steps, 'POST', { name: '成片审核' }, 201)
     await change(steps, 'PATCH', { stepIds: [nextStep.id, nextStep.id] }, 400)
     await change(steps, 'PATCH', { stepIds: [nextStep.id, 'unrelated-step'] }, 400)
@@ -77,6 +81,7 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     await change(durationPath, 'PATCH', { duration: null })
     assert.deepEqual((await read()).find(p => p.id === project.id).stepDurations, {})
     assert.deepEqual(persisted.steps[1].resources, [link, file])
+    assert.deepEqual(persisted.materialOrder, [file.id, link.id])
     assert.deepEqual((await read()).slice(0, 3), defaults)
     const download = await fetch(base + '/api/files/' + file.id)
     assert.equal(download.status, 200)
@@ -85,7 +90,9 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     await change(resources + '/' + link.id, 'DELETE', {})
     await change(resources + '/' + file.id, 'DELETE', {})
     assert.equal((await fetch(base + '/api/files/' + file.id)).status, 404)
-    assert.deepEqual((await read()).find(p => p.id === project.id).steps[1].resources, [])
+    const afterRemoval = (await read()).find(p => p.id === project.id)
+    assert.deepEqual(afterRemoval.steps[1].resources, [])
+    assert.deepEqual(afterRemoval.materialOrder, [])
   } finally {
     if (server) await close()
     await rm(directory, { recursive: true, force: true })
@@ -163,6 +170,19 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     assert.equal(saved.steps[0].showId, undefined)
     assert.equal(episode.channel, true)
     assert.equal(episode.showId, first.id)
+    const library = '/api/projects/domestic/steps/materials/resources'
+    const sharedMaterial = await request(library, 'POST', { kind: 'link', name: '通用手册', url: 'https://example.com/manual' }, 201)
+    const privateMaterial = await request(library, 'POST', {
+      kind: 'link', name: '本剧手册', url: 'https://example.com/guidance', showId: first.id
+    }, 201)
+    const materialPath = '/api/projects/domestic/materials/order'
+    await request(materialPath, 'PATCH', { showId: second.id, resourceIds: [privateMaterial.id, sharedMaterial.id] }, 400)
+    assert.deepEqual(await request(materialPath, 'PATCH', {
+      showId: first.id, resourceIds: [privateMaterial.id, sharedMaterial.id]
+    }), [privateMaterial.id, sharedMaterial.id])
+    assert.deepEqual(await request(materialPath, 'PATCH', {
+      showId: second.id, resourceIds: [sharedMaterial.id]
+    }), [privateMaterial.id, sharedMaterial.id])
     assert.equal(saved.steps[0].resources.find(r => r.id === 'batch-review').showId, undefined)
     assert.deepEqual(saved.steps[0].resources.filter(r => !r.showId || r.showId === second.id).map(r => r.id), domestic.steps[0].resources.map(r => r.id))
     assert.deepEqual(saved.steps[0].resources.find(r => r.showId === first.id), episode)

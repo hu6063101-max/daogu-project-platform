@@ -72,6 +72,11 @@ function webUrl(value) {
   }
 }
 
+function matchesOrder(order, ids) {
+  return Array.isArray(order) && order.length === ids.size &&
+    new Set(order).size === ids.size && order.every(id => ids.has(id))
+}
+
 export function createPlatform(directory = join(root, 'data')) {
   const statePath = join(directory, 'projects.json')
   const uploadPath = join(directory, 'files')
@@ -171,10 +176,11 @@ export function createPlatform(directory = join(root, 'data')) {
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
       const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
       const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration)$/.exec(path)
-      if ((!route && !showRoute && !trackingRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
+      const materialOrderRoute = /^\/api\/projects\/([a-z0-9-]+)\/materials\/order$/.exec(path)
+      if ((!route && !showRoute && !trackingRoute && !materialOrderRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
         throw new RequestError(404, '未找到该页面。')
       }
-      const projectId = route?.[1] ?? showRoute?.[1] ?? trackingRoute?.[1]
+      const projectId = route?.[1] ?? showRoute?.[1] ?? trackingRoute?.[1] ?? materialOrderRoute?.[1]
       const [, , stepId, resourceId] = route ?? []
       const body = await readBody(request)
       const projects = load()
@@ -190,6 +196,26 @@ export function createPlatform(directory = join(root, 'data')) {
       }
       const project = projects.find(item => item.id === projectId)
       if (!project) throw new RequestError(404, '找不到这个项目。')
+      if (materialOrderRoute) {
+        if (method !== 'PATCH') throw new RequestError(404, '未找到该操作。')
+        const { resourceIds, showId } = body
+        if (project.shows ? !project.shows.some(show => show.id === showId) : showId != null) {
+          throw new RequestError(404, '找不到这部剧。')
+        }
+        const materials = [project.learning, ...project.steps].flatMap(item => item.resources)
+          .filter(resource => !resource.channel)
+        const visibleIds = new Set(materials.filter(resource => !resource.showId || resource.showId === showId)
+          .map(resource => resource.id))
+        if (!matchesOrder(resourceIds, visibleIds)) {
+          throw new RequestError(400, '资料列表已变化，请刷新页面后重新排序。')
+        }
+        const remaining = new Set(materials.map(resource => resource.id))
+        const order = (project.materialOrder || []).filter(id => remaining.delete(id)).concat([...remaining])
+        let index = 0
+        project.materialOrder = order.map(id => visibleIds.has(id) ? resourceIds[index++] : id)
+        save(projects)
+        return reply(response, 200, project.materialOrder)
+      }
       if (trackingRoute) {
         const [, , id, kind] = trackingRoute
         const step = project.steps.find(item => item.id === id)
@@ -247,8 +273,7 @@ export function createPlatform(directory = join(root, 'data')) {
       if (method === 'PATCH' && !stepId) {
         const { stepIds } = body
         const stepsById = new Map(project.steps.map(step => [step.id, step]))
-        if (!Array.isArray(stepIds) || stepIds.length !== stepsById.size ||
-            new Set(stepIds).size !== stepsById.size || !stepIds.every(id => stepsById.has(id))) {
+        if (!matchesOrder(stepIds, stepsById)) {
           throw new RequestError(400, '流程列表或顺序无效。请刷新页面后重试。')
         }
         project.steps = stepIds.map(id => stepsById.get(id))
@@ -274,6 +299,7 @@ export function createPlatform(directory = join(root, 'data')) {
         const index = step.resources.findIndex(item => item.id === resourceId)
         if (index === -1) throw new RequestError(404, '这个资料已移除。')
         const [removed] = step.resources.splice(index, 1)
+        if (project.materialOrder) project.materialOrder = project.materialOrder.filter(id => id !== removed.id)
         save(projects)
         if (removed.kind === 'file') {
           try { rmSync(join(uploadPath, removed.id), { force: true }) } catch (error) { console.error(error) }

@@ -8,7 +8,7 @@ const submit = byId('save-editor')
 let projects = []
 let applyEditor
 let toastTimer
-let savingStepOrder = false
+let savingOrder = false
 let lastShow
 const stepStatusLabels = { 'not-started': '未完成', 'in-progress': '填写中', complete: '已完成' }
 const durationUnits = { minutes: '分钟', hours: '小时', days: '天' }
@@ -64,7 +64,7 @@ function render() {
   if (!project) return
   const show = showOf(project)
   const steps = project.steps
-  const step = stepId === 'closed' ? null : steps.find(item => item.id === stepId) || steps[0]
+  const step = steps.find(item => item.id === stepId) || null
   projectsNav.replaceChildren(...projects.map(item => {
     const active = item.id === project.id
     const tab = button('', 'project-tab' + (active ? ' selected' : ''), () => select(item))
@@ -79,8 +79,10 @@ function render() {
   const description = byId('project-description')
   description.textContent = project.description
   description.hidden = !project.description
+  const rank = new Map((project.materialOrder || []).map((id, index) => [id, index]))
   const materials = [project.learning, ...steps].flatMap(item => visibleResources(item, show)
     .filter(resource => !resource.channel).map(resource => ({ step: item, resource })))
+  materials.sort((a, b) => (rank.get(a.resource.id) ?? rank.size) - (rank.get(b.resource.id) ?? rank.size))
   byId('project-summary').replaceChildren(
     el('span', '', steps.length + ' 个流程'),
     el('span', '', materials.length + ' 项资料')
@@ -90,14 +92,14 @@ function render() {
   renderProgress(project, show)
   renderSteps(project, step, show)
   renderMaterials(project, show, materials)
-  renderShow(project, step, show)
+  renderShow(project, show)
   byId('load-notice').hidden = true
   byId('overview').hidden = false
   byId('work-grid').hidden = false
   byId('workspace').setAttribute('aria-busy', 'false')
 }
 
-function renderShow(project, step, show) {
+function renderShow(project, show) {
   byId('show-header').hidden = !show
   byId('show-pager').hidden = !show
   const old = lastShow
@@ -114,10 +116,10 @@ function renderShow(project, step, show) {
   byId('show-position').textContent = '第 ' + (index + 1) + ' 页 / 共 ' + project.shows.length + ' 页'
   const previous = byId('previous-show')
   previous.disabled = index === 0
-  previous.onclick = () => select(project, step, project.shows[index - 1])
+  previous.onclick = () => select(project, null, project.shows[index - 1])
   const next = byId('next-show')
   next.disabled = index === project.shows.length - 1
-  next.onclick = () => select(project, step, project.shows[index + 1])
+  next.onclick = () => select(project, null, project.shows[index + 1])
   byId('add-show').onclick = () => editShow(project)
 
   const oldIndex = project.shows.indexOf(old)
@@ -194,15 +196,6 @@ function renderSteps(project, step, show) {
   const steps = project.steps
   const sortable = steps.length > 1
   byId('step-order-help').hidden = !sortable
-  let dragged
-  let target
-  let edge
-
-  function clearTarget() {
-    if (target) delete target.dataset.dropEdge
-    target = null
-  }
-
   const rows = steps.map((item, index) => {
     const active = item.id === step?.id
     const row = el('div', 'step-row' + (active ? ' selected' : ''))
@@ -225,25 +218,46 @@ function renderSteps(project, step, show) {
     time.setAttribute('aria-label', '「' + item.name + '」' + (duration ? '用时 ' + label + '，点击修改' : '记录用时'))
     metrics.append(stepStatusControl(project, show, item, row), time)
     row.append(tab, metrics)
-    if (!sortable) {
-      if (active) row.append(renderChannels(project, item, show, channels))
-      return row
-    }
+    if (sortable) row.append(reorderHandle(item.name))
+    if (active) row.append(renderChannels(project, item, show, channels))
+    return row
+  })
 
-    const handle = el('button', 'step-handle')
-    handle.type = 'button'
-    handle.draggable = true
-    handle.title = '拖动排序，或用上下方向键移动'
-    handle.setAttribute('aria-label', '调整「' + item.name + '」的顺序，可用上下方向键')
+  stepsList.replaceChildren(...rows)
+  if (!rows.length) stepsList.append(el('p', 'muted workflow-empty', '新增一个流程，开始整理这个项目。'))
+  bindRowOrder(stepsList, rows, (from, to, before, handle) =>
+    moveStep(project, step, steps[from].id, steps[to].id, before, handle))
+}
+
+function reorderHandle(name) {
+  const handle = el('button', 'step-handle')
+  handle.type = 'button'
+  handle.draggable = true
+  handle.title = '拖动排序，或用上下方向键移动'
+  handle.setAttribute('aria-label', '调整「' + name + '」的顺序，可用上下方向键')
+  return handle
+}
+
+function bindRowOrder(list, rows, onMove) {
+  let dragged
+  let target
+  let before
+  function clearTarget() {
+    if (target) delete target.dataset.dropEdge
+    target = null
+  }
+  rows.forEach((row, index) => {
+    const handle = row.querySelector('.step-handle')
+    if (!handle) return
     handle.ondragstart = event => {
-      if (savingStepOrder) {
+      if (savingOrder) {
         event.preventDefault()
         return
       }
       dragged = row
       row.classList.add('dragging')
       event.dataTransfer.effectAllowed = 'move'
-      event.dataTransfer.setData('text/plain', item.id)
+      event.dataTransfer.setData('application/x-daogu-sort', String(index))
     }
     handle.ondragend = () => {
       row.classList.remove('dragging')
@@ -254,18 +268,11 @@ function renderSteps(project, step, show) {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
       event.preventDefault()
       const up = event.key === 'ArrowUp'
-      const neighbor = steps[index + (up ? -1 : 1)]
-      if (neighbor) moveStep(project, step, item.id, neighbor.id, up, handle)
+      const neighbor = index + (up ? -1 : 1)
+      if (rows[neighbor]) onMove(index, neighbor, up, handle)
     }
-    row.append(handle)
-    if (active) row.append(renderChannels(project, item, show, channels))
-    return row
   })
-
-  stepsList.replaceChildren(...rows)
-  if (!rows.length) stepsList.append(el('p', 'muted workflow-empty', '新增一个流程，开始整理这个项目。'))
-
-  stepsList.ondragover = event => {
+  list.ondragover = event => {
     if (!dragged) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
@@ -274,29 +281,34 @@ function renderSteps(project, step, show) {
     if (nearest === dragged) return
     const bounds = nearest.getBoundingClientRect()
     target = nearest
-    edge = event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after'
-    target.dataset.dropEdge = edge
+    before = event.clientY < bounds.top + bounds.height / 2
+    target.dataset.dropEdge = before ? 'before' : 'after'
   }
-  stepsList.ondragleave = event => {
-    if (!stepsList.contains(event.relatedTarget)) clearTarget()
+  list.ondragleave = event => {
+    if (!list.contains(event.relatedTarget)) clearTarget()
   }
-  stepsList.ondrop = event => {
+  list.ondrop = event => {
     if (!dragged) return
     event.preventDefault()
-    if (target) moveStep(project, step, dragged.dataset.stepId, target.dataset.stepId, edge === 'before')
+    if (target) onMove(rows.indexOf(dragged), rows.indexOf(target), before)
     clearTarget()
   }
 }
 
-async function moveStep(project, selected, movingId, targetId, before, keyboardHandle) {
-  if (savingStepOrder) return
-  const stepIds = project.steps.map(item => item.id)
-  const order = stepIds.filter(id => id !== movingId)
+function reorderedIds(ids, movingId, targetId, before) {
+  const order = ids.filter(id => id !== movingId)
   order.splice(order.indexOf(targetId) + (before ? 0 : 1), 0, movingId)
+  return order
+}
+
+async function moveStep(project, selected, movingId, targetId, before, keyboardHandle) {
+  if (savingOrder) return
+  const stepIds = project.steps.map(item => item.id)
+  const order = reorderedIds(stepIds, movingId, targetId, before)
   if (order.every((id, index) => id === stepIds[index])) return
 
   history.replaceState(null, '', projectFragment(project, selected, showOf(project)))
-  savingStepOrder = true
+  savingOrder = true
   try {
     await api('/api/projects/' + project.id + '/steps', 'PATCH', { stepIds: order })
     const stepsById = new Map(project.steps.map(item => [item.id, item]))
@@ -308,7 +320,7 @@ async function moveStep(project, selected, movingId, targetId, before, keyboardH
   } catch (error) {
     notify(error.message)
   } finally {
-    savingStepOrder = false
+    savingOrder = false
   }
 }
 
@@ -334,11 +346,41 @@ function renderMaterials(project, show, materials) {
     button('＋ 添加资料链接', 'button', () => editResource(project, project.learning, 'link', show))
   )
   detail.append(header, actions)
-  if (materials.length) detail.append(renderResourceList(project, show, materials))
-  else detail.append(el('p', 'muted channel-empty', '上传 Markdown、Word、PDF，或添加参考文档链接。'))
+  const sortable = materials.length > 1
+  if (!materials.length) {
+    detail.append(el('p', 'muted channel-empty', '上传 Markdown、Word、PDF，或添加参考文档链接。'))
+    return
+  }
+  if (sortable) detail.append(el('p', 'muted material-order-help', '拖动六点手柄调整资料顺序'))
+  const list = renderResourceList(project, show, materials, sortable)
+  detail.append(list)
+  if (sortable) {
+    const ids = materials.map(entry => entry.resource.id)
+    bindRowOrder(list, [...list.children], (from, to, before, handle) =>
+      moveMaterial(project, show, ids, ids[from], ids[to], before, handle))
+  }
 }
 
-function renderResourceList(project, show, entries) {
+async function moveMaterial(project, show, ids, movingId, targetId, before, keyboardHandle) {
+  if (savingOrder) return
+  const order = reorderedIds(ids, movingId, targetId, before)
+  if (order.every((id, index) => id === ids[index])) return
+  savingOrder = true
+  try {
+    project.materialOrder = await api('/api/projects/' + project.id + '/materials/order',
+      'PATCH', { resourceIds: order, showId: show?.id })
+    const restoreFocus = keyboardHandle && document.activeElement === keyboardHandle
+    render()
+    if (restoreFocus) detail.querySelector('[data-resource-id="' + CSS.escape(movingId) + '"] .step-handle')?.focus()
+    notify('资料顺序已保存')
+  } catch (error) {
+    notify(error.message)
+  } finally {
+    savingOrder = false
+  }
+}
+
+function renderResourceList(project, show, entries, sortable = false) {
   const list = el('ul', 'resource-list')
   list.append(...entries.map(({ step, resource }) => {
     const row = el('li', 'resource' + (show ? ' scoped-resource' : ''))
@@ -368,6 +410,10 @@ function renderResourceList(project, show, entries) {
       controls.append(scope)
     }
     controls.append(remove)
+    if (sortable) {
+      row.dataset.resourceId = resource.id
+      controls.append(reorderHandle(resource.name))
+    }
     row.append(actual, controls)
     return row
   }))
