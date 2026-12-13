@@ -77,6 +77,16 @@ function matchesOrder(order, ids) {
     new Set(order).size === ids.size && order.every(id => ids.has(id))
 }
 
+const revisionStepId = 'revision-feedback'
+const revisionProjects = new Set(['domestic', 'overseas', 'pugc'])
+
+function screenshotType(bytes) {
+  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png'
+  if (bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) return 'image/jpeg'
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  return undefined
+}
+
 export function createPlatform(directory = join(root, 'data')) {
   const statePath = join(directory, 'projects.json')
   const uploadPath = join(directory, 'files')
@@ -112,6 +122,10 @@ export function createPlatform(directory = join(root, 'data')) {
   let classificationChanged = false
   const workflowEntryIds = new Set(['opc', 'global-scripts', 'credits', 'batch-07', 'collection', 'pugc-form'])
   for (const project of projects) {
+    if (revisionProjects.has(project.id) && !project.steps.some(step => step.id === revisionStepId)) {
+      project.steps.push({ id: revisionStepId, name: '修改意见', resources: [] })
+      classificationChanged = true
+    }
     if (!project.learning) {
       project.learning = { id: 'materials', name: '项目资料', resources: [] }
       classificationChanged = true
@@ -163,9 +177,9 @@ export function createPlatform(directory = join(root, 'data')) {
         response.on('close', () => data.destroy())
         data.on('open', () => {
           response.writeHead(200, {
-            'Content-Type': 'application/octet-stream',
+            'Content-Type': file.imageType || 'application/octet-stream',
             'Content-Length': file.size,
-            'Content-Disposition': "attachment; filename=download; filename*=UTF-8''" +
+            'Content-Disposition': (file.imageType ? 'inline' : 'attachment') + "; filename=download; filename*=UTF-8''" +
               encodeURIComponent(file.filename).replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16))
           })
           data.pipe(response)
@@ -175,7 +189,7 @@ export function createPlatform(directory = join(root, 'data')) {
 
       const route = /^\/api\/projects(?:\/([a-z0-9-]+)\/steps(?:\/([a-z0-9-]+)\/resources(?:\/([a-z0-9-]+))?)?)?$/.exec(path)
       const showRoute = /^\/api\/projects\/([a-z0-9-]+)\/shows(?:\/([a-z0-9-]+))?$/.exec(path)
-      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration)$/.exec(path)
+      const trackingRoute = /^\/api\/projects\/([a-z0-9-]+)\/steps\/([a-z0-9-]+)\/(status|duration|notes)$/.exec(path)
       const materialOrderRoute = /^\/api\/projects\/([a-z0-9-]+)\/materials\/order$/.exec(path)
       if ((!route && !showRoute && !trackingRoute && !materialOrderRoute) || !['POST', 'PATCH', 'DELETE'].includes(method)) {
         throw new RequestError(404, '未找到该页面。')
@@ -202,7 +216,8 @@ export function createPlatform(directory = join(root, 'data')) {
         if (project.shows ? !project.shows.some(show => show.id === showId) : showId != null) {
           throw new RequestError(404, '找不到这部剧。')
         }
-        const materials = [project.learning, ...project.steps].flatMap(item => item.resources)
+        const materials = [project.learning, ...project.steps].filter(item => item.id !== revisionStepId)
+          .flatMap(item => item.resources)
           .filter(resource => !resource.channel)
         const visibleIds = new Set(materials.filter(resource => !resource.showId || resource.showId === showId)
           .map(resource => resource.id))
@@ -225,6 +240,17 @@ export function createPlatform(directory = join(root, 'data')) {
         const { status, showId, duration } = body
         const owner = project.shows ? project.shows.find(show => show.id === showId) : project
         if (!owner) throw new RequestError(404, '找不到这部剧。')
+        if (kind === 'notes') {
+          if (step.id !== revisionStepId) throw new RequestError(404, '该流程没有审核意见记录。')
+          const { text } = body
+          if (typeof text !== 'string' || text.length > 20000) {
+            throw new RequestError(400, '审核意见最多 20000 个字符。')
+          }
+          if (text) owner.revisionNote = text
+          else delete owner.revisionNote
+          save(projects)
+          return reply(response, 200, { text })
+        }
         if (kind === 'duration') {
           if (duration !== null && (!duration || !Number.isFinite(duration.amount) || duration.amount < 0 ||
               !['minutes', 'hours', 'days'].includes(duration.unit))) {
@@ -287,7 +313,8 @@ export function createPlatform(directory = join(root, 'data')) {
       if (showId != null && !project.shows?.some(show => show.id === showId)) {
         throw new RequestError(404, '找不到这部剧。')
       }
-      if (method === 'PATCH' && resourceId && project.shows && showId !== undefined) {
+      const isRevision = step.id === revisionStepId
+      if (method === 'PATCH' && !isRevision && resourceId && project.shows && showId !== undefined) {
         const resource = step.resources.find(item => item.id === resourceId)
         if (!resource) throw new RequestError(404, '这个资料已移除。')
         if (showId === null) delete resource.showId
@@ -308,6 +335,8 @@ export function createPlatform(directory = join(root, 'data')) {
       }
       if (method !== 'POST' || resourceId) throw new RequestError(404, '未找到该操作。')
 
+      if (isRevision && project.shows && !showId) throw new RequestError(404, '找不到这部剧。')
+      if (isRevision && body.kind !== 'file') throw new RequestError(400, '请选择审核截图。')
       const resource = { id: randomUUID(), kind: body.kind, name: field(body.name, '资料名称', 160) }
       if (showId != null) resource.showId = showId
       if (body.kind === 'link') {
@@ -320,6 +349,10 @@ export function createPlatform(directory = join(root, 'data')) {
         if (typeof body.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) throw new RequestError(400, '请选择有效文档。')
         const bytes = Buffer.from(body.data, 'base64')
         if (bytes.length > maxFileSize) throw new RequestError(413, '单个文档最多 50 MB。')
+        if (isRevision) {
+          resource.imageType = screenshotType(bytes)
+          if (!resource.imageType) throw new RequestError(400, '请选择 PNG、JPG 或 WebP 图片。')
+        }
         resource.size = bytes.length
         const destination = join(uploadPath, resource.id)
         writeFileSync(destination, bytes, { flag: 'wx' })

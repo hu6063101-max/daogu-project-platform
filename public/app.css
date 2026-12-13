@@ -193,6 +193,16 @@ main { min-width: 0; }
 .channel-heading h3 { font-size: 15px; }
 .channel-description { margin-top: 7px; overflow-wrap: anywhere; }
 .step-channels .resource-list, .channel-empty { margin-top: 10px; }
+.revision-panel { display: grid; gap: 12px; }
+.revision-form { display: grid; gap: 8px; justify-items: start; }
+.revision-form .field { width: 100%; }
+.revision-form textarea { min-height: 96px; }
+.revision-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
+.revision-image { display: grid; gap: 4px; min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.revision-image img { display: block; width: 100%; max-height: 240px; object-fit: contain; background: #f4f5ef; border-radius: 5px; }
+.revision-image-name { overflow-wrap: anywhere; }
+.revision-image-actions { display: flex; justify-content: flex-end; }
+.revision-image-actions a { text-decoration: none; }
 .step-tab {
   display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; min-height: 60px;
   padding: 9px 10px; border-radius: 9px; border: 0; background: transparent; color: var(--text);

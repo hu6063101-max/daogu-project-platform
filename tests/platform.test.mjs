@@ -31,7 +31,8 @@ test('预设流程与项目资料在重启后保留，支持移除链接和文�
     }
     const defaults = await read()
     assert.deepEqual(defaults.map(p => p.name), ['下沉剧制作', '出海短剧', 'PUGC 原创'])
-    assert.deepEqual(defaults.map(p => p.steps.length), [5, 5, 1])
+    assert.deepEqual(defaults.map(p => p.steps.length), [6, 6, 2])
+    assert(defaults.every(p => p.steps.at(-1).name === '修改意见'))
     assert.equal(defaults[1].learning.resources[0].name, '海外标准链接')
     assert.equal(defaults[1].learning.resources[0].channel, undefined)
     assert.equal(defaults[0].steps[2].resources[0].channel, true)
@@ -126,7 +127,7 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const before = await request('/api/projects')
     const first = before[0].shows[0]
     assert.equal(before[1].shows.length, 1)
-    assert.deepEqual(before[1].steps.map(step => step.id), overseas.steps.slice(1).map(step => step.id))
+    assert.deepEqual(before[1].steps.map(step => step.id), overseas.steps.slice(1).map(step => step.id).concat('revision-feedback'))
     assert.deepEqual(before[1].learning, oldLearning)
     await request('/api/projects/overseas/steps/standards/duration', 'PATCH', {
       showId: before[1].shows[0].id, duration: { amount: 1, unit: 'minutes' }
@@ -135,7 +136,7 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
       kind: 'link', name: '新增参考', url: 'https://example.com/reference'
     }, 201)
     assert.equal(before[2].shows, undefined)
-    assert.deepEqual(before[0].steps.map(step => step.id), domestic.steps.map(step => step.id))
+    assert.deepEqual(before[0].steps.map(step => step.id), domestic.steps.map(step => step.id).concat('revision-feedback'))
     assert.equal(before[0].steps[0].resources.find(r => r.id === 'batch-review').channel, true)
 
     const showPath = '/api/projects/domestic/shows'
@@ -157,6 +158,28 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     const second = await request(showPath, 'POST', { name: '第二部剧', batch: '' }, 201)
     const projects = JSON.parse(await readFile(join(directory, 'projects.json'), 'utf8'))
     const saved = projects[0]
+    const revision = '/api/projects/domestic/steps/revision-feedback'
+    await request(revision + '/notes', 'PATCH', { showId: first.id, text: '片尾字幕需要调整\n重新提交审核' })
+    await request(revision + '/notes', 'PATCH', { showId: 'missing', text: '无效剧目' }, 404)
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII='
+    await request(revision + '/resources', 'POST', {
+      showId: first.id, kind: 'file', filename: '伪装.png', name: '测试', data: 'aW52YWxpZA=='
+    }, 400)
+    const screenshot = await request(revision + '/resources', 'POST', {
+      showId: first.id, kind: 'file', filename: '审核截图.png', name: '审核截图', data: png
+    }, 201)
+    assert.equal(screenshot.showId, first.id)
+    assert.equal(screenshot.imageType, 'image/png')
+    const download = await fetch(base + '/api/files/' + screenshot.id)
+    assert.equal(download.headers.get('content-type'), 'image/png')
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(png, 'base64'))
+    const reviewState = (await request('/api/projects'))[0]
+    assert.equal(reviewState.shows[0].revisionNote, '片尾字幕需要调整\n重新提交审核')
+    assert.equal(reviewState.shows[1].revisionNote, undefined)
+    assert.equal(reviewState.steps.at(-1).resources.length, 1)
+    await request(revision + '/resources/' + screenshot.id, 'PATCH', { showId: null }, 404)
+    await request('/api/projects/pugc/steps/revision-feedback/notes', 'PATCH', { text: '原创审核反馈' })
+    assert.equal((await request('/api/projects'))[2].revisionNote, '原创审核反馈')
     assert.deepEqual(saved.shows, [{
       id: first.id, name: '山间故事', batch: '第七批',
       stepStatuses: { [domestic.steps[0].id]: 'complete' },
@@ -166,7 +189,7 @@ test('剧目页共用原流程和通用资料，各自保存剧名、批次及�
     assert.equal(second.stepDurations, undefined)
     await request(stepPath + '/status', 'PATCH', { showId: first.id, status: 'not-started' })
     assert.deepEqual((await request('/api/projects'))[0].shows[0].stepStatuses, {})
-    assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id))
+    assert.deepEqual(saved.steps.map(s => s.id), domestic.steps.map(s => s.id).concat('revision-feedback'))
     assert.equal(saved.steps[0].showId, undefined)
     assert.equal(episode.channel, true)
     assert.equal(episode.showId, first.id)

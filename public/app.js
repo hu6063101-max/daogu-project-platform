@@ -54,6 +54,9 @@ function select(project, step, show = showOf(project)) {
   render()
 }
 
+const revisionStepId = 'revision-feedback'
+const revisionDrafts = new Map()
+
 function visibleResources(step, show) {
   return step.resources.filter(resource => !resource.showId || resource.showId === show?.id)
 }
@@ -80,7 +83,8 @@ function render() {
   description.textContent = project.description
   description.hidden = !project.description
   const rank = new Map((project.materialOrder || []).map((id, index) => [id, index]))
-  const materials = [project.learning, ...steps].flatMap(item => visibleResources(item, show)
+  const materials = [project.learning, ...steps].filter(item => item.id !== revisionStepId)
+    .flatMap(item => visibleResources(item, show)
     .filter(resource => !resource.channel).map(resource => ({ step: item, resource })))
   materials.sort((a, b) => (rank.get(a.resource.id) ?? rank.size) - (rank.get(b.resource.id) ?? rank.size))
   byId('project-summary').replaceChildren(
@@ -206,8 +210,11 @@ function renderSteps(project, step, show) {
       if (hadFocus) stepsList.querySelector('[data-step-id="' + CSS.escape(item.id) + '"] .step-tab')?.focus({ preventScroll: true })
     })
     const text = el('span', 'step-text')
-    const channels = visibleResources(item, show).filter(resource => resource.channel)
-    text.append(el('strong', '', item.name), el('small', '', channels.length ? channels.length + ' 个入口' : '待添加通道'))
+    const revision = item.id === revisionStepId
+    const resources = visibleResources(item, show)
+    const channels = resources.filter(resource => resource.channel)
+    const summary = revision ? '审核意见与截图' : channels.length ? channels.length + ' 个入口' : '待添加通道'
+    text.append(el('strong', '', item.name), el('small', '', summary))
     tab.append(el('span', 'step-number', String(index + 1).padStart(2, '0')), text)
     if (active) tab.setAttribute('aria-current', 'step')
     tab.setAttribute('aria-expanded', String(active))
@@ -219,7 +226,9 @@ function renderSteps(project, step, show) {
     metrics.append(stepStatusControl(project, show, item, row), time)
     row.append(tab, metrics)
     if (sortable) row.append(reorderHandle(item.name))
-    if (active) row.append(renderChannels(project, item, show, channels))
+    if (active) row.append(revision
+      ? renderRevision(project, item, show, resources)
+      : renderChannels(project, item, show, channels))
     return row
   })
 
@@ -322,6 +331,73 @@ async function moveStep(project, selected, movingId, targetId, before, keyboardH
   } finally {
     savingOrder = false
   }
+}
+
+function renderRevision(project, step, show, images) {
+  const owner = show || project
+  const key = project.id + '/' + (show?.id || '')
+  const panel = el('section', 'step-channels revision-panel')
+  const noteForm = el('form', 'revision-form')
+  const notes = field('审核意见', 'revision-note', { type: 'textarea', max: 20000, required: false })
+  const input = notes.querySelector('textarea')
+  input.value = revisionDrafts.get(key) ?? owner.revisionNote ?? ''
+  input.placeholder = '记录平台审核反馈和需要修改的内容'
+  const saveNote = el('button', 'button primary', '保存意见')
+  saveNote.type = 'submit'
+  saveNote.disabled = input.value === (owner.revisionNote || '')
+  input.oninput = () => {
+    revisionDrafts.set(key, input.value)
+    saveNote.disabled = input.value === (owner.revisionNote || '')
+  }
+  noteForm.onsubmit = async event => {
+    event.preventDefault()
+    if (saveNote.disabled) return
+    const text = input.value
+    saveNote.disabled = true
+    input.readOnly = true
+    try {
+      const path = '/api/projects/' + project.id + '/steps/' + step.id + '/notes'
+      const saved = await api(path, 'PATCH', { text, showId: show?.id })
+      owner.revisionNote = saved.text
+      if (revisionDrafts.get(key) === text) revisionDrafts.delete(key)
+      notify('审核意见已保存')
+    } catch (error) {
+      notify(error.message)
+    } finally {
+      input.readOnly = false
+      saveNote.disabled = input.value === (owner.revisionNote || '')
+    }
+  }
+  noteForm.append(notes, saveNote)
+
+  const header = el('div', 'channel-heading')
+  header.append(el('h3', '', '审核截图'),
+    button('＋ 添加截图', 'button', () => editResource(project, step, 'file', show)))
+  panel.append(noteForm, header)
+
+  if (images.length) {
+    const grid = el('ul', 'revision-images')
+    for (const image of images) {
+      const row = el('li', 'revision-image')
+      const src = '/api/files/' + image.id
+      const preview = el('img')
+      preview.src = src
+      preview.alt = image.name
+      preview.loading = 'lazy'
+      const actions = el('div', 'revision-image-actions')
+      const download = el('a', 'button quiet', '下载')
+      download.href = src
+      download.download = image.filename
+      download.setAttribute('aria-label', '下载 ' + image.name)
+      const remove = button('移除', 'button quiet', () => removeResource(project, step, image))
+      remove.setAttribute('aria-label', '移除 ' + image.name)
+      actions.append(download, remove)
+      row.append(preview, el('span', 'muted revision-image-name', image.name), actions)
+      grid.append(row)
+    }
+    panel.append(grid)
+  }
+  return panel
 }
 
 function renderChannels(project, step, show, channels) {
@@ -563,15 +639,17 @@ function fileData(file) {
 
 function editResource(project, step, kind, show, channel = false) {
   const isLink = kind === 'link'
+  const screenshot = step.id === revisionStepId
   const nameField = field(channel ? '通道名称' : isLink ? '链接名称' : '文档名称（可选）', 'name', { max: 160, required: isLink })
   const sourceField = isLink ? field('链接地址', 'url', { type: 'url', max: 4000 }) : field('选择文档', 'file', { type: 'file' })
-  const fields = [nameField, sourceField]
-  if (show) fields.push(scopeField(channel))
-  if (!isLink) fields.push(el('p', 'muted', '单个文档最多 50 MB。'))
-  const title = channel ? '添加通道' : isLink ? '添加资料链接' : '上传文档'
+  const fields = screenshot ? [field('选择截图', 'file', { type: 'file' })] : [nameField, sourceField]
+  if (screenshot) fields[0].querySelector('input').accept = 'image/png,image/jpeg,image/webp'
+  if (show && !screenshot) fields.push(scopeField(channel))
+  if (!isLink) fields.push(el('p', 'muted', screenshot ? '支持 PNG、JPG、WebP，单张最多 50 MB。' : '单个文档最多 50 MB。'))
+  const title = screenshot ? '添加截图' : channel ? '添加通道' : isLink ? '添加资料链接' : '上传文档'
   openEditor(title, fields, async data => {
-    const body = { kind, name: String(data.get('name')).trim(), channel }
-    if (show && data.get('scope') === 'show') body.showId = show.id
+    const body = { kind, name: String(data.get('name') ?? '').trim(), channel }
+    if (show && (screenshot || data.get('scope') === 'show')) body.showId = show.id
     if (isLink) {
       body.url = data.get('url')
     } else {
@@ -585,13 +663,13 @@ function editResource(project, step, kind, show, channel = false) {
     const resource = await api(resourcePath(project, step), 'POST', body)
     step.resources.push(resource)
     render()
-    notify(channel ? '通道已添加' : isLink ? '资料链接已添加' : '文档已上传')
+    notify(screenshot ? '截图已添加' : channel ? '通道已添加' : isLink ? '资料链接已添加' : '文档已上传')
   }, title)
 }
 
 function removeResource(project, step, resource) {
   const fields = [el('p', '', '从「' + step.name + '」移除「' + resource.name + '」？')]
-  const label = resource.channel ? '通道' : '资料'
+  const label = resource.imageType ? '截图' : resource.channel ? '通道' : '资料'
   if (project.shows && !resource.showId) fields.push(el('p', 'muted', '此' + label + '会从本项目所有剧目页移除。'))
   openEditor('移除' + label, fields, async () => {
     await api(resourcePath(project, step) + '/' + resource.id, 'DELETE', {})
